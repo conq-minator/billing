@@ -1,0 +1,35 @@
+version: "3.8"
+
+services:
+  quote-billing:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: quote-billing:latest
+    container_name: quote-billing
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    env_file:
+      - .env
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - HOSTNAME=0.0.0.0
+      - PGLITE_DIR=/app/.pglite
+    volumes:
+      # Persistent local database & Whisper models
+      - quote-data:/app/.pglite
+      - quote-whisper-cache:/app/.whisper-cache
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3000/api/bills?mode=active"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 25s
+
+volumes:
+  quote-data:
+    driver: local
+  quote-whisper-cache:
+    driver: local

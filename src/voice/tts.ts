@@ -70,7 +70,15 @@ export async function speakReadback(
             speakingFlag = false;
           }
         };
-        await audio.play();
+        try {
+          await audio.play();
+        } catch (playErr) {
+          console.warn("Audio playback interrupted or restricted:", playErr);
+          if (currentAudio === audio) {
+            currentAudio = null;
+            speakingFlag = false;
+          }
+        }
         return;
       }
     } catch (err) {

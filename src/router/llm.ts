@@ -105,7 +105,7 @@ async function parseWithGemini(
           ],
           generationConfig: {
             temperature: 0,
-            maxOutputTokens: 512,
+            maxOutputTokens: 1024,
             responseMimeType: "application/json",
           },
         }),
@@ -349,7 +349,7 @@ export async function parseAudioTurnWithGemini(params: {
           ],
           generationConfig: {
             temperature: 0,
-            maxOutputTokens: 512,
+            maxOutputTokens: 1024,
             responseMimeType: "application/json",
           },
         }),

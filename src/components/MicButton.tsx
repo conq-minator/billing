@@ -199,12 +199,11 @@ export function MicButton({
       if (!callRunningRef.current) return;
 
       if (res.transcript) {
-        rollingContextRef.current = [rollingContextRef.current, res.transcript]
-          .filter(Boolean)
-          .join(" · ")
-          .slice(-300);
+        // Retain short immediate context ONLY if clarification was requested, preventing order repetition
+        rollingContextRef.current = res.clarify ? res.transcript.trim().slice(-80) : "";
         setPartialTranscript("");
       } else {
+        rollingContextRef.current = "";
         setPartialTranscript("");
       }
 
@@ -381,14 +380,14 @@ export function MicButton({
           return;
         }
 
-        // 2. End-of-Speech trigger! After 750ms of natural pause, flush immediately (~2s total turnaround)
+        // 2. End-of-Speech trigger! Give 1600ms of breathing room so user can pause to think or breathe
         if (hadSpeech) {
           const speechLen = now - speechStartedAt;
           const silenceAfterSpeech = now - lastSpeechAt;
 
-          const pauseTrigger = speechLen >= 300 && silenceAfterSpeech >= 750;
-          const safetyMaxTrigger = speechLen >= 10000 && silenceAfterSpeech >= 250;
-          const hardCapTrigger = speechLen >= 13000;
+          const pauseTrigger = speechLen >= 400 && silenceAfterSpeech >= 1600;
+          const safetyMaxTrigger = speechLen >= 12000 && silenceAfterSpeech >= 400;
+          const hardCapTrigger = speechLen >= 15000;
 
           if (pauseTrigger || safetyMaxTrigger || hardCapTrigger) {
             setIsHearingVoice(false);

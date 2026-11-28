@@ -79,7 +79,8 @@ export async function POST(req: Request) {
           if (!res.ok) {
             console.warn(`Gemini TTS model ${model} failed with status ${res.status}`);
             if (res.status === 429) {
-              ttsCooldownUntil.set(model, now + 5 * 60 * 1000);
+              // Cool down for only 8 seconds on rate-limit, not minutes
+              ttsCooldownUntil.set(model, now + 8 * 1000);
             }
             continue;
           }
