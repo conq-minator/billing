@@ -1,5 +1,5 @@
 # Multi-stage lightweight production Dockerfile for Quote Voice Billing
-# Based on node:20-slim (glibc support required for onnxruntime-node & PGlite)
+# Based on node:20-slim (glibc support required for PGlite)
 
 FROM node:20-slim AS base
 WORKDIR /app
@@ -52,7 +52,7 @@ COPY --from=builder /app/next.config.ts ./next.config.ts
 COPY docker-entrypoint.sh /app/docker-entrypoint.sh
 
 RUN chmod +x /app/docker-entrypoint.sh \
-  && mkdir -p /app/.pglite /app/.whisper-cache
+  && mkdir -p /app/.pglite
 
 EXPOSE 3000
 

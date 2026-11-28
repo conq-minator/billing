@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getEnv } from "@/config/env";
+import { getEnv, getGeminiApiKeys } from "@/config/env";
 import { getDb } from "@/db/client";
 import { getTodaySalesTotal } from "@/db/repo/bills";
 import {
@@ -8,7 +8,6 @@ import {
 } from "@/db/repo/utteranceService";
 import { DEMO_SHOP_ID } from "@/db/seed";
 import type { Lang } from "@/engine/types";
-import { transcribeLocalWhisper } from "@/voice/localWhisper";
 
 export async function POST(req: Request) {
   const env = getEnv();
@@ -27,7 +26,6 @@ export async function POST(req: Request) {
         : undefined;
     const recentContext =
       String(formData.get("recentContext") ?? "").trim() || undefined;
-    const mode = String(formData.get("mode") ?? "auto");
 
     if (!file || !(file instanceof Blob) || !billId) {
       return NextResponse.json(
@@ -50,9 +48,10 @@ export async function POST(req: Request) {
     else if (mimeType.includes("ogg")) mimeType = "audio/ogg";
 
     const db = getDb();
+    const geminiKeys = getGeminiApiKeys();
 
-    // Primary ultra-fast single-shot Gemini Audio -> Intent (~1.3-1.6s)
-    if (env.GEMINI_API_KEY && mode !== "local") {
+    // 1. Primary Engine: Multimodal Gemini Audio -> Intent (with triple key rotation)
+    if (geminiKeys.length > 0) {
       try {
         const result = await processAudioTurn(db, {
           billId,
@@ -63,39 +62,68 @@ export async function POST(req: Request) {
           recentContext,
         });
         const todayTotal = await getTodaySalesTotal(db, DEMO_SHOP_ID);
-        return NextResponse.json({ ...result, todayTotal });
+        return NextResponse.json({
+          ...result,
+          todayTotal,
+          engine: "gemini-cloud",
+        });
       } catch (geminiErr) {
         console.warn(
-          "Single-shot Gemini voice-turn failed, falling back to local Whisper Tiny:",
+          "Gemini voice-turn failed, trying Groq fallback:",
           geminiErr
         );
       }
     }
 
-    // Fallback (or explicit local mode): local Whisper Tiny (~41.6 MB) + fastpath/utterance engine
-    if (isWav) {
-      const transcript = await transcribeLocalWhisper(audioBuf, lang);
-      if (!transcript.trim()) {
-        return NextResponse.json({
-          transcript: "",
-          effects: [],
-          route: "fast",
-          todayTotal: await getTodaySalesTotal(db, DEMO_SHOP_ID),
-        });
+    // 2. High-speed Fallback: Groq Whisper Large v3 Turbo + Router Engine
+    if (env.GROQ_API_KEY) {
+      try {
+        const upstream = new FormData();
+        upstream.append("file", file, isWav ? "audio.wav" : "audio.webm");
+        upstream.append("model", env.GROQ_STT_MODEL);
+        upstream.append(
+          "prompt",
+          "Indian kirana store items in English, Hinglish, Hindi, Bengali: atta, dal, maggi, doodh, milk, surf, chawal, jeera, Kurkure, kilo, packet, rupaye, bas, done."
+        );
+
+        const groqRes = await fetch(
+          "https://api.groq.com/openai/v1/audio/transcriptions",
+          {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${env.GROQ_API_KEY}`,
+            },
+            body: upstream,
+          }
+        );
+
+        if (groqRes.ok) {
+          const groqData = (await groqRes.json()) as { text?: string };
+          const transcript = (groqData.text ?? "").trim();
+          if (transcript) {
+            const result = await processUtterance(db, {
+              billId,
+              transcript,
+              lang,
+              clientSeq,
+              recentContext,
+            });
+            const todayTotal = await getTodaySalesTotal(db, DEMO_SHOP_ID);
+            return NextResponse.json({
+              ...result,
+              transcript,
+              todayTotal,
+              engine: "groq-whisper-fallback",
+            });
+          }
+        }
+      } catch (groqErr) {
+        console.warn("Groq STT fallback error:", groqErr);
       }
-      const result = await processUtterance(db, {
-        billId,
-        transcript,
-        lang,
-        clientSeq,
-        recentContext,
-      });
-      const todayTotal = await getTodaySalesTotal(db, DEMO_SHOP_ID);
-      return NextResponse.json({ ...result, transcript, todayTotal });
     }
 
     return NextResponse.json(
-      { error: "Voice turn failed: no compatible STT backend" },
+      { error: "Voice turn failed: Gemini and Groq backends unavailable" },
       { status: 502 }
     );
   } catch (err) {

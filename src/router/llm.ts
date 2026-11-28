@@ -3,7 +3,7 @@ import { zodToJsonSchema } from "zod-to-json-schema";
 import fs from "node:fs";
 import path from "node:path";
 import { LLM_TIMEOUT_MS } from "@/config/constants";
-import { getEnv } from "@/config/env";
+import { getEnv, getGeminiApiKeys } from "@/config/env";
 import { normalizeText } from "@/engine/normalize";
 import type { Bill, Lang, Question } from "@/engine/types";
 import {
@@ -70,10 +70,14 @@ const UNKNOWN_INTENT: Intent = {
 };
 
 async function parseWithGemini(
-  apiKey: string,
   model: string,
-  userContent: string
+  userContent: string,
+  preferredKey?: string
 ): Promise<Intent> {
+  const allKeys = preferredKey
+    ? [preferredKey, ...getGeminiApiKeys().filter((k) => k !== preferredKey)]
+    : getGeminiApiKeys();
+
   const modelsToTry = [
     model,
     "gemini-3.5-flash-lite",
@@ -83,54 +87,60 @@ async function parseWithGemini(
   const uniqueModels = [...new Set(modelsToTry)];
 
   let lastError: Error | null = null;
-  for (const candidateModel of uniqueModels) {
-    try {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-        candidateModel
-      )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  for (const apiKey of allKeys) {
+    for (const candidateModel of uniqueModels) {
+      try {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+          candidateModel
+        )}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
-      const res = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        signal: AbortSignal.timeout(LLM_TIMEOUT_MS),
-        body: JSON.stringify({
-          systemInstruction: {
-            parts: [{ text: STATIC_SYSTEM_PROMPT }],
-          },
-          contents: [
-            {
-              role: "user",
-              parts: [{ text: userContent }],
+        const res = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: AbortSignal.timeout(LLM_TIMEOUT_MS),
+          body: JSON.stringify({
+            systemInstruction: {
+              parts: [{ text: STATIC_SYSTEM_PROMPT }],
             },
-          ],
-          generationConfig: {
-            temperature: 0,
-            maxOutputTokens: 1024,
-            responseMimeType: "application/json",
-          },
-        }),
-      });
+            contents: [
+              {
+                role: "user",
+                parts: [{ text: userContent }],
+              },
+            ],
+            generationConfig: {
+              temperature: 0,
+              maxOutputTokens: 1024,
+              responseMimeType: "application/json",
+            },
+          }),
+        });
 
-      if (!res.ok) {
-        throw new Error(`Gemini API ${res.status}`);
+        if (!res.ok) {
+          if (res.status === 429) {
+            console.warn(`Gemini LLM key rate-limited (${res.status}), trying next key...`);
+            break; // Try next API key
+          }
+          throw new Error(`Gemini API ${res.status}`);
+        }
+
+        const data = (await res.json()) as {
+          candidates?: Array<{
+            content?: { parts?: Array<{ text?: string }> };
+          }>;
+        };
+        const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (!rawText) return UNKNOWN_INTENT;
+
+        const parsed = IntentSchema.safeParse(JSON.parse(rawText));
+        return parsed.success ? parsed.data : UNKNOWN_INTENT;
+      } catch (err) {
+        lastError = err instanceof Error ? err : new Error(String(err));
       }
-
-      const data = (await res.json()) as {
-        candidates?: Array<{
-          content?: { parts?: Array<{ text?: string }> };
-        }>;
-      };
-      const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (!rawText) return UNKNOWN_INTENT;
-
-      const parsed = IntentSchema.safeParse(JSON.parse(rawText));
-      return parsed.success ? parsed.data : UNKNOWN_INTENT;
-    } catch (err) {
-      lastError = err instanceof Error ? err : new Error(String(err));
     }
   }
 
-  throw lastError ?? new Error("Gemini LLM call failed");
+  throw lastError ?? new Error("Gemini LLM call failed across all keys");
 }
 
 async function parseWithGroq(
@@ -252,13 +262,14 @@ export async function parseWithLlm(params: {
   if (env.effectiveLlmProvider === "gemini") {
     try {
       const intent = await parseWithGemini(
-        env.GEMINI_API_KEY,
         env.GEMINI_MODEL,
-        userContent
+        userContent,
+        env.GEMINI_API_KEY
       );
       return { intent, cacheReadTokens: 0, fromFixture: false };
     } catch (err) {
       if (env.GROQ_API_KEY) {
+        console.warn("Gemini LLM failed across all keys, falling back to Groq LLaMA:", err);
         const intent = await parseWithGroq(
           env.GROQ_API_KEY,
           env.GROQ_LLM_MODEL,
@@ -296,10 +307,11 @@ export async function parseAudioTurnWithGemini(params: {
   customerNames: string[];
   recentContext?: string;
 }): Promise<MultimodalVoiceTurn> {
-  const env = getEnv();
-  if (!env.GEMINI_API_KEY) {
-    throw new Error("GEMINI_API_KEY not configured");
+  const geminiKeys = getGeminiApiKeys();
+  if (geminiKeys.length === 0) {
+    throw new Error("No GEMINI_API_KEY configured");
   }
+  const env = getEnv();
 
   const contextJson = buildRequestContext({
     transcript: "<audio attached>",
@@ -319,76 +331,81 @@ export async function parseAudioTurnWithGemini(params: {
   const uniqueModels = [...new Set(modelsToTry)];
 
   let lastError: Error | null = null;
-  for (const candidateModel of uniqueModels) {
-    try {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-        candidateModel
-      )}:generateContent?key=${encodeURIComponent(env.GEMINI_API_KEY)}`;
+  for (const apiKey of geminiKeys) {
+    for (const candidateModel of uniqueModels) {
+      try {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+          candidateModel
+        )}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
-      const res = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        signal: AbortSignal.timeout(LLM_TIMEOUT_MS),
-        body: JSON.stringify({
-          systemInstruction: {
-            parts: [{ text: MULTIMODAL_VOICE_PROMPT }],
-          },
-          contents: [
-            {
-              role: "user",
-              parts: [
-                { text: contextJson },
-                {
-                  inlineData: {
-                    mimeType: params.mimeType,
-                    data: params.base64Audio,
-                  },
-                },
-              ],
+        const res = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: AbortSignal.timeout(LLM_TIMEOUT_MS),
+          body: JSON.stringify({
+            systemInstruction: {
+              parts: [{ text: MULTIMODAL_VOICE_PROMPT }],
             },
-          ],
-          generationConfig: {
-            temperature: 0,
-            maxOutputTokens: 1024,
-            responseMimeType: "application/json",
-          },
-        }),
-      });
+            contents: [
+              {
+                role: "user",
+                parts: [
+                  { text: contextJson },
+                  {
+                    inlineData: {
+                      mimeType: params.mimeType,
+                      data: params.base64Audio,
+                    },
+                  },
+                ],
+              },
+            ],
+            generationConfig: {
+              temperature: 0,
+              maxOutputTokens: 1024,
+              responseMimeType: "application/json",
+            },
+          }),
+        });
 
-      if (!res.ok) {
-        throw new Error(`Gemini multimodal API ${res.status}`);
+        if (!res.ok) {
+          if (res.status === 429) {
+            console.warn(`Gemini audio-turn key rate-limited (${res.status}), trying next key...`);
+            break; // Try next key
+          }
+          throw new Error(`Gemini multimodal API ${res.status}`);
+        }
+
+        const data = (await res.json()) as {
+          candidates?: Array<{
+            content?: { parts?: Array<{ text?: string }> };
+          }>;
+        };
+        const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (!rawText) {
+          return { transcript: "", intent: UNKNOWN_INTENT };
+        }
+
+        const jsonParsed = JSON.parse(rawText);
+        const parsed = MultimodalVoiceTurnSchema.safeParse(jsonParsed);
+        if (parsed.success) {
+          return parsed.data;
+        }
+
+        const transcript =
+          typeof jsonParsed?.transcript === "string" ? jsonParsed.transcript : "";
+        const fallbackIntent = IntentSchema.safeParse(
+          jsonParsed?.intent ?? jsonParsed
+        );
+        return {
+          transcript,
+          intent: fallbackIntent.success ? fallbackIntent.data : UNKNOWN_INTENT,
+        };
+      } catch (err) {
+        lastError = err instanceof Error ? err : new Error(String(err));
       }
-
-      const data = (await res.json()) as {
-        candidates?: Array<{
-          content?: { parts?: Array<{ text?: string }> };
-        }>;
-      };
-      const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (!rawText) {
-        return { transcript: "", intent: UNKNOWN_INTENT };
-      }
-
-      const jsonParsed = JSON.parse(rawText);
-      const parsed = MultimodalVoiceTurnSchema.safeParse(jsonParsed);
-      if (parsed.success) {
-        return parsed.data;
-      }
-
-      // If LLM returned flat Intent or partial transcript, try recovering transcript + intent
-      const transcript =
-        typeof jsonParsed?.transcript === "string" ? jsonParsed.transcript : "";
-      const fallbackIntent = IntentSchema.safeParse(
-        jsonParsed?.intent ?? jsonParsed
-      );
-      return {
-        transcript,
-        intent: fallbackIntent.success ? fallbackIntent.data : UNKNOWN_INTENT,
-      };
-    } catch (err) {
-      lastError = err instanceof Error ? err : new Error(String(err));
     }
   }
 
-  throw lastError ?? new Error("Gemini multimodal audio turn failed");
+  throw lastError ?? new Error("Gemini multimodal audio turn failed across all keys");
 }

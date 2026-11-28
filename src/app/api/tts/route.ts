@@ -1,13 +1,13 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getEnv } from "@/config/env";
+import { getEnv, getGeminiApiKeys } from "@/config/env";
 
 const TtsSchema = z.object({
   text: z.string().min(1).max(400),
   lang: z.enum(["hi", "bn", "en"]).default("en"),
 });
 
-// Cache rate-limited TTS models for 5 minutes so we don't waste roundtrips on 429 models
+// Cache rate-limited TTS models for 8 seconds so we don't spam 429 endpoints
 const ttsCooldownUntil = new Map<string, number>();
 
 function wrapPcm16AsWav(pcm: Buffer, sampleRate = 24000, channels = 1): Buffer {
@@ -40,7 +40,8 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Invalid TTS payload" }, { status: 400 });
     }
 
-    if (env.GEMINI_API_KEY) {
+    const geminiKeys = getGeminiApiKeys();
+    if (geminiKeys.length > 0) {
       const candidateModels = [
         env.GEMINI_TTS_MODEL,
         "gemini-3.8-flash-lite-tts",
@@ -51,79 +52,81 @@ export async function POST(req: Request) {
       const uniqueModels = [...new Set(candidateModels)];
       const now = Date.now();
 
-      for (const model of uniqueModels) {
-        const until = ttsCooldownUntil.get(model) ?? 0;
-        if (until > now) continue;
+      for (const key of geminiKeys) {
+        for (const model of uniqueModels) {
+          const cooldownKey = `${key.slice(-6)}_${model}`;
+          const until = ttsCooldownUntil.get(cooldownKey) ?? 0;
+          if (until > now) continue;
 
-        try {
-          const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-            model
-          )}:generateContent?key=${encodeURIComponent(env.GEMINI_API_KEY)}`;
+          try {
+            const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+              model
+            )}:generateContent?key=${encodeURIComponent(key)}`;
 
-          const res = await fetch(url, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              contents: [{ role: "user", parts: [{ text: parsed.data.text }] }],
-              generationConfig: {
-                responseModalities: ["AUDIO"],
-                speechConfig: {
-                  voiceConfig: {
-                    prebuiltVoiceConfig: { voiceName: "Kore" },
+            const res = await fetch(url, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                contents: [{ role: "user", parts: [{ text: parsed.data.text }] }],
+                generationConfig: {
+                  responseModalities: ["AUDIO"],
+                  speechConfig: {
+                    voiceConfig: {
+                      prebuiltVoiceConfig: { voiceName: "Kore" },
+                    },
                   },
                 },
-              },
-            }),
-          });
+              }),
+            });
 
-          if (!res.ok) {
-            console.warn(`Gemini TTS model ${model} failed with status ${res.status}`);
-            if (res.status === 429) {
-              // Cool down for only 8 seconds on rate-limit, not minutes
-              ttsCooldownUntil.set(model, now + 8 * 1000);
+            if (!res.ok) {
+              console.warn(`Gemini TTS model ${model} failed with status ${res.status}`);
+              if (res.status === 429) {
+                ttsCooldownUntil.set(cooldownKey, now + 8 * 1000);
+              }
+              continue;
             }
-            continue;
+
+            const data = (await res.json()) as {
+              candidates?: Array<{
+                content?: {
+                  parts?: Array<{ inlineData?: { mimeType?: string; data?: string } }>;
+                };
+              }>;
+            };
+            const inline = data.candidates?.[0]?.content?.parts?.[0]?.inlineData;
+            if (!inline?.data) {
+              continue;
+            }
+
+            let buf: Buffer = Buffer.from(inline.data, "base64");
+            let contentType = inline.mimeType || "audio/wav";
+
+            // Convert raw linear PCM (audio/l16) to browser-playable WAV
+            if (/l16|pcm/i.test(contentType)) {
+              const rateMatch = contentType.match(/rate=(\d+)/i);
+              const chMatch = contentType.match(/channels=(\d+)/i);
+              const sampleRate = rateMatch ? Number(rateMatch[1]) : 24000;
+              const channels = chMatch ? Number(chMatch[1]) : 1;
+              buf = wrapPcm16AsWav(buf, sampleRate, channels);
+              contentType = "audio/wav";
+            }
+
+            return new NextResponse(new Uint8Array(buf), {
+              status: 200,
+              headers: {
+                "Content-Type": contentType,
+                "Cache-Control": "public, max-age=86400",
+              },
+            });
+          } catch (err) {
+            console.warn(`Gemini TTS model ${model} error:`, err);
           }
-
-          const data = (await res.json()) as {
-            candidates?: Array<{
-              content?: {
-                parts?: Array<{ inlineData?: { mimeType?: string; data?: string } }>;
-              };
-            }>;
-          };
-          const inline = data.candidates?.[0]?.content?.parts?.[0]?.inlineData;
-          if (!inline?.data) {
-            continue;
-          }
-
-          let buf: Buffer = Buffer.from(inline.data, "base64");
-          let contentType = inline.mimeType || "audio/wav";
-
-          // Convert raw linear PCM (audio/l16) to browser-playable WAV
-          if (/l16|pcm/i.test(contentType)) {
-            const rateMatch = contentType.match(/rate=(\d+)/i);
-            const chMatch = contentType.match(/channels=(\d+)/i);
-            const sampleRate = rateMatch ? Number(rateMatch[1]) : 24000;
-            const channels = chMatch ? Number(chMatch[1]) : 1;
-            buf = wrapPcm16AsWav(buf, sampleRate, channels);
-            contentType = "audio/wav";
-          }
-
-          return new NextResponse(new Uint8Array(buf), {
-            status: 200,
-            headers: {
-              "Content-Type": contentType,
-              "Cache-Control": "public, max-age=86400",
-            },
-          });
-        } catch (err) {
-          console.warn(`Gemini TTS model ${model} error:`, err);
         }
       }
 
       return NextResponse.json(
-        { error: "Gemini TTS error across candidate models" },
+        { error: "Gemini TTS error across candidate models and keys" },
         { status: 502 }
       );
     }

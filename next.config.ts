@@ -4,8 +4,6 @@ const nextConfig: NextConfig = {
   serverExternalPackages: [
     "@electric-sql/pglite",
     "@react-pdf/renderer",
-    "@huggingface/transformers",
-    "onnxruntime-node",
   ],
 };
 

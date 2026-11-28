@@ -18,9 +18,8 @@ services:
       - HOSTNAME=0.0.0.0
       - PGLITE_DIR=/app/.pglite
     volumes:
-      # Persistent local database & Whisper models
+      # Persistent local embedded database
       - quote-data:/app/.pglite
-      - quote-whisper-cache:/app/.whisper-cache
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:3000/api/bills?mode=active"]
       interval: 30s
@@ -30,6 +29,4 @@ services:
 
 volumes:
   quote-data:
-    driver: local
-  quote-whisper-cache:
     driver: local

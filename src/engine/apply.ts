@@ -95,7 +95,7 @@ export function apply(intent: Intent, ctx: EngineContext): EngineResult {
       const resolved = resolveItem(
         spoken.name,
         workingCatalogue,
-        Boolean(spoken.exact_match)
+        Boolean(spoken.exact_match && spoken.price !== null)
       );
       let item: ItemRecord;
       let isNewItem = false;

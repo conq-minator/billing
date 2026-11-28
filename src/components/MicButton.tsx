@@ -1,6 +1,6 @@
 "use client";
 
-import { Mic, MicOff, PhoneCall, PhoneOff, Sparkles } from "lucide-react";
+import { Mic, MicOff, PhoneCall, PhoneOff } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getDict } from "@/i18n";
 import { useBillStore } from "@/store/bill";
@@ -56,7 +56,6 @@ export function MicButton({
   );
   const [callPhase, setCallPhase] = useState<CallPhase>("off");
   const [requireWakeWord, setRequireWakeWord] = useState(false);
-  const [forceLocalWhisper, setForceLocalWhisper] = useState(false);
   const [isHearingVoice, setIsHearingVoice] = useState(false);
 
   // Refs for single-shot Tap / Hold mode
@@ -78,7 +77,6 @@ export function MicButton({
   const rollingContextRef = useRef<string>("");
   const langRef = useRef(lang);
   const requireWakeRef = useRef(requireWakeWord);
-  const forceLocalRef = useRef(forceLocalWhisper);
 
   useEffect(() => {
     langRef.current = lang;
@@ -87,10 +85,6 @@ export function MicButton({
   useEffect(() => {
     requireWakeRef.current = requireWakeWord;
   }, [requireWakeWord]);
-
-  useEffect(() => {
-    forceLocalRef.current = forceLocalWhisper;
-  }, [forceLocalWhisper]);
 
   useEffect(() => {
     setOnReadback((text, rLang) => {
@@ -155,7 +149,6 @@ export function MicButton({
           const form = new FormData();
           form.append("file", wavBlob, "wake.wav");
           form.append("lang", langRef.current);
-          form.append("mode", forceLocalRef.current ? "local" : "auto");
           const res = await fetch("/api/stt/session", {
             method: "POST",
             body: form,
@@ -192,7 +185,6 @@ export function MicButton({
       setPartialTranscript("Understanding speech...");
       const res = await submitAudioTurn(wavBlob, {
         recentContext: rollingContextRef.current,
-        mode: forceLocalRef.current ? "local" : "auto",
         keepListening: true,
       });
 
@@ -479,7 +471,6 @@ export function MicButton({
         setMicState("processing");
         const wavBlob = await blobToWav16k(rawBlob);
         await submitAudioTurn(wavBlob, {
-          mode: forceLocalRef.current ? "local" : "auto",
           keepListening: false,
         });
       };
@@ -662,7 +653,7 @@ export function MicButton({
           )}
         </span>
 
-        {/* Controls: Dropdown + Wake Toggle + Local Fallback Toggle */}
+        {/* Controls: Dropdown & Wake Toggle */}
         <div className="flex flex-wrap items-center justify-center gap-2 pt-0.5">
           <select
             aria-label="Voice input mode"
@@ -675,22 +666,6 @@ export function MicButton({
             <option value="tap">Tap to Speak</option>
             <option value="hold">Hold to Talk</option>
           </select>
-
-          <button
-            type="button"
-            onClick={() => setForceLocalWhisper((v) => !v)}
-            title="Switch between Gemini Cloud and Offline 41MB Whisper Tiny"
-            className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-medium transition shadow-2xs ${
-              forceLocalWhisper
-                ? "border-sky-300 bg-sky-50 text-sky-800"
-                : "border-stone-200 bg-white text-stone-600 hover:bg-stone-50"
-            }`}
-          >
-            <Sparkles className="h-3 w-3 text-orange-500" />
-            <span>
-              {forceLocalWhisper ? "Local Whisper (41MB)" : "Gemini Live Turn"}
-            </span>
-          </button>
         </div>
 
         {micMode === "call" && (

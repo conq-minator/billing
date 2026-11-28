@@ -6,6 +6,8 @@ const EnvSchema = z.object({
     .enum(["auto", "gemini", "groq", "anthropic", "fixture"])
     .default("auto"),
   GEMINI_API_KEY: z.string().optional().default(""),
+  GEMINI_API_KEY_2: z.string().optional().default(""),
+  GEMINI_API_KEY_3: z.string().optional().default(""),
   GEMINI_MODEL: z.string().default("gemini-3.5-flash-lite"),
   GEMINI_STT_MODEL: z.string().default("gemini-3.5-transcribe"),
   GEMINI_TTS_MODEL: z.string().default("gemini-3.8-flash-lite-tts"),
@@ -50,6 +52,8 @@ export function getEnv(): RuntimeConfig {
     DATABASE_URL: process.env.DATABASE_URL || undefined,
     LLM_PROVIDER: process.env.LLM_PROVIDER || undefined,
     GEMINI_API_KEY: process.env.GEMINI_API_KEY || undefined,
+    GEMINI_API_KEY_2: process.env.GEMINI_API_KEY_2 || undefined,
+    GEMINI_API_KEY_3: process.env.GEMINI_API_KEY_3 || undefined,
     GEMINI_MODEL: process.env.GEMINI_MODEL || undefined,
     GEMINI_STT_MODEL: process.env.GEMINI_STT_MODEL || undefined,
     GEMINI_TTS_MODEL: process.env.GEMINI_TTS_MODEL || undefined,
@@ -103,7 +107,7 @@ export function getEnv(): RuntimeConfig {
     );
   }
 
-  // Resolve STT provider (Groq Whisper > Gemini > WebSpeech)
+  // Resolve STT provider (Gemini Multi-Key > Groq Whisper > WebSpeech)
   let effectiveSttProvider: EffectiveSttProvider = "webspeech";
   if (parsed.STT_PROVIDER === "replay") {
     effectiveSttProvider = "replay";
@@ -111,15 +115,15 @@ export function getEnv(): RuntimeConfig {
     effectiveSttProvider = "webspeech";
   } else if (parsed.STT_PROVIDER === "groq" && parsed.GROQ_API_KEY) {
     effectiveSttProvider = "groq";
-  } else if (parsed.STT_PROVIDER === "gemini" && parsed.GEMINI_API_KEY) {
+  } else if (parsed.STT_PROVIDER === "gemini" && (parsed.GEMINI_API_KEY || parsed.GEMINI_API_KEY_2 || parsed.GEMINI_API_KEY_3)) {
     effectiveSttProvider = "gemini";
   } else if (parsed.STT_PROVIDER === "auto") {
-    if (parsed.GROQ_API_KEY) effectiveSttProvider = "groq";
-    else if (parsed.GEMINI_API_KEY) effectiveSttProvider = "gemini";
+    if (parsed.GEMINI_API_KEY || parsed.GEMINI_API_KEY_2 || parsed.GEMINI_API_KEY_3) effectiveSttProvider = "gemini";
+    else if (parsed.GROQ_API_KEY) effectiveSttProvider = "groq";
     else {
       effectiveSttProvider = "webspeech";
       fallbackReasons.push(
-        "No GROQ_API_KEY / GEMINI_API_KEY: using Web Speech STT fallback"
+        "No GEMINI_API_KEY / GROQ_API_KEY: using Web Speech STT fallback"
       );
     }
   } else if (parsed.DEMO_MODE) {
@@ -149,6 +153,19 @@ export function getEnv(): RuntimeConfig {
     fallbackReasons,
   };
   return cachedConfig;
+}
+
+export function getGeminiApiKeys(): string[] {
+  const env = getEnv();
+  const keys = [
+    env.GEMINI_API_KEY,
+    process.env.GEMINI_API_KEY_2,
+    process.env.GEMINI_API_KEY_3,
+    ...(env.GEMINI_API_KEY?.includes(",") ? env.GEMINI_API_KEY.split(",") : []),
+  ]
+    .map((k) => k?.trim())
+    .filter((k): k is string => Boolean(k && k.length > 5));
+  return [...new Set(keys)];
 }
 
 export function resetEnvCache(): void {

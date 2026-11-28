@@ -32,15 +32,6 @@ export function resolveItem(
     return { item: exactName, score: 0 };
   }
 
-  if (exactOnly) {
-    return {
-      newItem: {
-        name: toDisplayName(spokenName),
-        nameNorm: norm,
-      },
-    };
-  }
-
   // 2. Exact alias match
   for (const it of catalogue) {
     for (const alias of it.aliases) {
@@ -48,6 +39,31 @@ export function resolveItem(
         return { item: it, score: 0 };
       }
     }
+  }
+
+  // 3. High-confidence keyword / substring match (e.g. "amul milk" -> "milk" / "amul", "atta" -> "aashirvaad atta")
+  for (const it of catalogue) {
+    if (it.nameNorm.includes(norm) || (norm.length >= 4 && norm.includes(it.nameNorm))) {
+      return { item: it, score: 0.05 };
+    }
+    for (const alias of it.aliases) {
+      const aNorm = normalizeItemName(alias);
+      if (
+        aNorm.length >= 3 &&
+        (norm.includes(aNorm) || (aNorm.length >= 4 && aNorm.includes(norm)))
+      ) {
+        return { item: it, score: 0.05 };
+      }
+    }
+  }
+
+  if (exactOnly) {
+    return {
+      newItem: {
+        name: toDisplayName(spokenName),
+        nameNorm: norm,
+      },
+    };
   }
 
   // 3. Fuse.js fuzzy match over nameNorm + normalized aliases
