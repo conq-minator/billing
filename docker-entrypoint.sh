@@ -1,9 +1,8 @@
 #!/bin/sh
 set -e
 
-# Ensure persistent storage directories exist
+# Ensure persistent database storage directory exists
 mkdir -p /app/.pglite
-mkdir -p /app/.whisper-cache
 
 # Run database migrations and seeding on first launch
 if [ -z "$DATABASE_URL" ]; then
