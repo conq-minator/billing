@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getEnv } from "@/config/env";
+import { transcribeLocalWhisper } from "@/voice/localWhisper";
 
 export async function POST(req: Request) {
   const env = getEnv();
@@ -7,7 +8,10 @@ export async function POST(req: Request) {
   try {
     const formData = await req.formData();
     const file = formData.get("file");
-    const lang = String(formData.get("lang") ?? "en");
+    const rawLang = String(formData.get("lang") ?? "en");
+    const lang: "en" | "hi" | "bn" =
+      rawLang === "bn" ? "bn" : rawLang === "hi" ? "hi" : "en";
+    const mode = String(formData.get("mode") ?? "auto");
     const langHint =
       lang === "bn"
         ? "The audio is in Bengali or Bengali/English."
@@ -16,6 +20,18 @@ export async function POST(req: Request) {
         : "The audio is in Indian English, Hindi, or Bengali.";
     if (!file || !(file instanceof Blob)) {
       return NextResponse.json({ error: "Missing audio file" }, { status: 400 });
+    }
+
+    const arrayBuf = await file.arrayBuffer();
+    const audioBuf = Buffer.from(arrayBuf);
+    const isWav =
+      (file.type || "").includes("wav") ||
+      (audioBuf.length >= 4 && audioBuf.toString("ascii", 0, 4) === "RIFF");
+
+    // 0. Direct local Whisper Tiny mode (~41.6 MB, no external API)
+    if (mode === "local" && isWav) {
+      const transcript = await transcribeLocalWhisper(audioBuf, lang);
+      return NextResponse.json({ transcript, modelUsed: "whisper-tiny-local" });
     }
 
     if (env.effectiveSttProvider === "groq" && env.GROQ_API_KEY) {
@@ -51,12 +67,11 @@ export async function POST(req: Request) {
     }
 
     if (env.effectiveSttProvider === "gemini" && env.GEMINI_API_KEY) {
-      const arrayBuf = await file.arrayBuffer();
-      const base64Audio = Buffer.from(arrayBuf).toString("base64");
+      const base64Audio = audioBuf.toString("base64");
       
       let mimeType = file.type || "audio/webm";
-      if (mimeType.includes("webm")) mimeType = "audio/webm";
-      else if (mimeType.includes("wav")) mimeType = "audio/wav";
+      if (isWav || mimeType.includes("wav")) mimeType = "audio/wav";
+      else if (mimeType.includes("webm")) mimeType = "audio/webm";
       else if (mimeType.includes("mp4") || mimeType.includes("m4a")) mimeType = "audio/mp4";
       else if (mimeType.includes("ogg")) mimeType = "audio/ogg";
 
@@ -126,10 +141,28 @@ export async function POST(req: Request) {
         }
       }
 
+      if (isWav) {
+        try {
+          const transcript = await transcribeLocalWhisper(audioBuf, lang);
+          return NextResponse.json({ transcript, modelUsed: "whisper-tiny-local" });
+        } catch (localErr) {
+          console.warn("Local whisper-tiny fallback failed:", localErr);
+        }
+      }
+
       return NextResponse.json(
         { error: "Gemini STT failed on all candidate models", details: lastErrorMsg },
         { status: 502 }
       );
+    }
+
+    if (isWav) {
+      try {
+        const transcript = await transcribeLocalWhisper(audioBuf, lang);
+        return NextResponse.json({ transcript, modelUsed: "whisper-tiny-local" });
+      } catch (localErr) {
+        console.warn("Local whisper-tiny fallback failed:", localErr);
+      }
     }
 
     return NextResponse.json(

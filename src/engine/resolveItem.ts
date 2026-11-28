@@ -18,7 +18,8 @@ function toDisplayName(raw: string): string {
 
 export function resolveItem(
   spokenName: string,
-  catalogue: ItemRecord[]
+  catalogue: ItemRecord[],
+  exactOnly: boolean = false
 ): ResolveItemResult {
   const norm = normalizeItemName(spokenName);
   if (!norm) {
@@ -29,6 +30,15 @@ export function resolveItem(
   const exactName = catalogue.find((it) => it.nameNorm === norm);
   if (exactName) {
     return { item: exactName, score: 0 };
+  }
+
+  if (exactOnly) {
+    return {
+      newItem: {
+        name: toDisplayName(spokenName),
+        nameNorm: norm,
+      },
+    };
   }
 
   // 2. Exact alias match

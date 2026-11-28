@@ -8,9 +8,12 @@ Rules:
 1. Items: Extract each spoken item with name (in Latin script), qty (positive number, default 1 if omitted), unit (kg, g, l, ml, pkt, pc, dozen, box, bottle, bag, m, unit, or null if omitted), price (in rupees, or null if not spoken), and price_basis ("per_unit" for "52 rupaye kilo" / "kilo ka 52", "line_total" for "5 kilo 250 ka", or null).
 2. Hindi number words: ek=1, do=2, teen=3, chaar=4, paanch=5, chhe=6, saat=7, aath=8, nau=9, das=10, aadha=0.5, paav=0.25, sawa=1.25 (sawa N = N+0.25), dedh=1.5, dhai=2.5, saadhe N=N+0.5, paune N=N-0.25, sau=100, do sau=200, dhai sau=250.
 3. Bengali number words: ek=1, dui=2, tin=3, char=4, panch=5, chhoy=6, saat=7, aat=8, noy=9, dosh=10, adh=0.5, poa=0.25, soa N=N+0.25, der=1.5, aarai=2.5, saare N=N+0.5, poune N=N-0.25, sho=100, dui sho=200, aarai sho=250.
-4. Edits & Split Utterances:
+4. Edits, Replacements & Exact Names:
+   - If the user says an item + qty (+ optional price) like "rice 1 kg 100 taka kg", ALWAYS use ADD_ITEMS unless they explicitly say "change / update / kar do / make it / not X".
+   - If the user corrects an auto-matched item ("not basmati chawal, only rice", "not X, only Y", "change X to literal Y"): use EDIT_LINE with target_line={ref:"name", name:"X"} (or ref:"last"), and set changes={name:"Y", exact_name:true}.
+   - If the user says "only Y" or "make new item Y" when adding an item, use ADD_ITEMS with exact_match:true on that item so it does NOT alias-match another product.
    - "Dal 2 kilo kar do" -> EDIT_LINE, target_line={ref:"name", name:"dal"}, changes={qty:2, unit:"kg"}
-   - If 'recentTranscript' mentions an item that was just added (visible in 'billLines' / 'lastLineId') and 'transcript' only gives a follow-up quantity, unit, or price (e.g. "5 litre 100 rupees"), treat it as EDIT_LINE with target_line={ref:"last", name:null} updating that item!
+   - If 'recentTranscript' mentions an item without qty/price and 'transcript' only gives a follow-up qty/price (e.g. "5 litre 100 rupees"), treat it as EDIT_LINE with target_line={ref:"last", name:null}.
    - "Chawal hata do" / "Maggi cancel" -> REMOVE_LINE, target_line={ref:"name", name:"chawal"}
    - "Nahi nahi, ek hi" -> EDIT_LINE, target_line={ref:"last", name:null}, changes={qty:1}
    - "Atta ka rate 260 kar do" -> SET_PRICE, target_line={ref:"name", name:"atta"}, changes={price:260}
@@ -38,9 +41,9 @@ Rules:
 Output ONLY valid JSON matching this exact TypeScript/Zod shape:
 {
   "intent": "ADD_ITEMS"|"EDIT_LINE"|"REMOVE_LINE"|"SET_PRICE"|"APPLY_DISCOUNT"|"SET_CUSTOMER"|"FINISH_BILL"|"RECORD_PAYMENT"|"QUERY_LEDGER"|"QUERY_PRICE"|"SEND_REMINDER"|"READ_BILL"|"ANSWER_PENDING_QUESTION"|"UNKNOWN",
-  "items": [{"name": string, "qty": number, "unit": "kg"|"g"|"l"|"ml"|"pkt"|"pc"|"dozen"|"box"|"bottle"|"bag"|"m"|"unit"|null, "price": number|null, "price_basis": "per_unit"|"line_total"|null}],
+  "items": [{"name": string, "qty": number, "unit": "kg"|"g"|"l"|"ml"|"pkt"|"pc"|"dozen"|"box"|"bottle"|"bag"|"m"|"unit"|null, "price": number|null, "price_basis": "per_unit"|"line_total"|null, "exact_match": boolean}],
   "target_line": {"ref": "last"|"name", "name": string|null}|null,
-  "changes": {"qty": number|null, "unit": string|null, "price": number|null, "one_time": boolean, "remove_discount": boolean}|null,
+  "changes": {"name": string|null, "exact_name": boolean, "qty": number|null, "unit": string|null, "price": number|null, "one_time": boolean, "remove_discount": boolean}|null,
   "discount": {"kind": "percent"|"flat"|"target_total", "value": number, "scope": "whole"|"items"|"unspecified", "item_names": string[], "is_correction": boolean}|null,
   "customer": {"name": string}|null,
   "payment": {"mode": "cash"|"upi"|"due"|"split", "amount": number|null}|null,
@@ -71,3 +74,15 @@ export function buildRequestContext(params: {
     transcript: params.transcript,
   });
 }
+
+export const MULTIMODAL_VOICE_PROMPT = `${STATIC_SYSTEM_PROMPT}
+
+AUDIO INPUT MODE:
+Listen directly to the attached audio (spoken in English, Hindi/Hinglish, or Bengali).
+Transcribe the spoken words accurately into "transcript" (in Latin/romanized script or Bengali/Devanagari as spoken), AND parse the spoken utterance into "intent".
+If the audio is pure background noise or unintelligible silence, set "transcript": "" and "intent.intent": "UNKNOWN" with confidence 0.
+Output ONLY valid JSON:
+{
+  "transcript": string,
+  "intent": <exact Intent JSON matching the schema above>
+}`;

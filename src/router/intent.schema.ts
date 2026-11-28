@@ -64,6 +64,7 @@ export const IntentSchema = z.object({
         unit: Unit.nullish().default(null),
         price: z.number().nonnegative().nullish().default(null),
         price_basis: z.enum(["per_unit", "line_total"]).nullish().default(null),
+        exact_match: z.boolean().nullish(),
       })
     )
     .default([]),
@@ -77,6 +78,7 @@ export const IntentSchema = z.object({
   changes: z
     .object({
       name: z.string().nullish(),
+      exact_name: z.boolean().nullish(),
       qty: z.number().positive().nullish().default(null),
       unit: Unit.nullish().default(null),
       price: z.number().nonnegative().nullish().default(null),
@@ -131,3 +133,10 @@ export const IntentSchema = z.object({
 });
 
 export type Intent = z.infer<typeof IntentSchema>;
+
+export const MultimodalVoiceTurnSchema = z.object({
+  transcript: z.string().default(""),
+  intent: IntentSchema,
+});
+
+export type MultimodalVoiceTurn = z.infer<typeof MultimodalVoiceTurnSchema>;

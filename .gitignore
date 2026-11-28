@@ -36,6 +36,7 @@ yarn-error.log*
 
 # local db
 /.pglite
+/.whisper-cache
 
 # typescript
 *.tsbuildinfo

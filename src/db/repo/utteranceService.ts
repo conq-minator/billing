@@ -11,6 +11,8 @@ import { formatInrCompact, rupeesToPaise } from "@/lib/money";
 import { daysBetween } from "@/lib/time";
 import { buildWhatsAppUrl } from "@/lib/whatsapp";
 import type { Intent, UnitType } from "@/router/intent.schema";
+import { matchFastPath } from "@/router/fastpath";
+import { parseAudioTurnWithGemini } from "@/router/llm";
 import { routeUtterance } from "@/router/route";
 import {
   getShopRow,
@@ -70,6 +72,134 @@ export async function processUtterance(
     recentContext,
   });
   const routeMs = Date.now() - tRoute;
+
+  return executeRoutedTurn(db, {
+    billId,
+    transcript,
+    lang,
+    clientSeq,
+    routed,
+    t0,
+    dbLoadMs,
+    routeMs,
+  });
+}
+
+export async function processAudioTurn(
+  db: AppDb,
+  params: {
+    billId: string;
+    base64Audio: string;
+    mimeType: string;
+    lang: Lang;
+    clientSeq?: number;
+    recentContext?: string;
+  }
+): Promise<
+  EngineResult & {
+    transcript: string;
+    route: string;
+    intentName?: string;
+    latencyMs: Record<string, number>;
+  }
+> {
+  const t0 = Date.now();
+  const { billId, base64Audio, mimeType, lang, clientSeq, recentContext } = params;
+
+  const ctx = await loadEngineContext(db, billId, lang);
+  if (!ctx) throw new Error("Bill not found");
+  const dbLoadMs = Date.now() - t0;
+
+  if (clientSeq !== undefined && clientSeq <= ctx.bill.clientSeq) {
+    return {
+      transcript: "",
+      bill: ctx.bill,
+      effects: [],
+      route: "fast",
+      latencyMs: { dbLoadMs, totalMs: Date.now() - t0 },
+    };
+  }
+
+  const queue = pendingQuestions(ctx.bill, lang);
+  const tRoute = Date.now();
+  const mm = await parseAudioTurnWithGemini({
+    base64Audio,
+    mimeType,
+    lang,
+    bill: ctx.bill,
+    pendingQuestion: queue[0] ?? null,
+    customerNames: ctx.customers.map((c) => c.name),
+    recentContext,
+  });
+
+  let finalIntent = mm.intent;
+  let routeLabel: "fast" | "llm" = "llm";
+
+  // Deterministic fast-path rescue if Gemini returned UNKNOWN on short clear commands
+  if (
+    mm.transcript &&
+    (finalIntent.intent === "UNKNOWN" || finalIntent.confidence < 0.5)
+  ) {
+    const fast = matchFastPath(mm.transcript, {
+      lang,
+      pendingQuestion: queue[0] ?? null,
+    });
+    if (fast) {
+      finalIntent = fast;
+      routeLabel = "fast";
+    }
+  }
+  const routeMs = Date.now() - tRoute;
+
+  if (!mm.transcript.trim()) {
+    return {
+      transcript: "",
+      bill: ctx.bill,
+      effects: [],
+      route: "fast",
+      latencyMs: { dbLoadMs, routeMs, totalMs: Date.now() - t0 },
+    };
+  }
+
+  const res = await executeRoutedTurn(db, {
+    billId,
+    transcript: mm.transcript,
+    lang,
+    clientSeq,
+    routed: { intent: finalIntent, route: routeLabel, latencyMs: routeMs },
+    t0,
+    dbLoadMs,
+    routeMs,
+  });
+
+  return { ...res, transcript: mm.transcript };
+}
+
+async function executeRoutedTurn(
+  db: AppDb,
+  params: {
+    billId: string;
+    transcript: string;
+    lang: Lang;
+    clientSeq?: number;
+    routed: {
+      intent: Intent;
+      route: "fast" | "llm" | "fallback";
+      latencyMs: number;
+    };
+    t0: number;
+    dbLoadMs: number;
+    routeMs: number;
+  }
+): Promise<
+  EngineResult & {
+    route: string;
+    intentName?: string;
+    latencyMs: Record<string, number>;
+  }
+> {
+  const { billId, transcript, lang, clientSeq, routed, t0, dbLoadMs, routeMs } =
+    params;
 
   const tEngine = Date.now();
   const result = await db.transaction(async (tx) => {

@@ -42,6 +42,15 @@ type BillState = {
   clearToast: () => void;
   clearClarify: () => void;
   submitTranscript: (text: string, recentContext?: string) => Promise<boolean>;
+  submitAudioTurn: (
+    blob: Blob,
+    opts?: { recentContext?: string; mode?: "auto" | "local"; keepListening?: boolean }
+  ) => Promise<{
+    ok: boolean;
+    transcript: string;
+    billRotated: boolean;
+    clarify: boolean;
+  }>;
   replayOfflineQueue: () => Promise<void>;
   sendCommand: (cmd: TapCommand) => Promise<void>;
   newBill: (opts?: { keepFeedback?: boolean }) => Promise<void>;
@@ -178,6 +187,88 @@ export const useBillStore = create<BillState>((set, get) => ({
         toast: lang === "bn" ? "Offline — queue kora holo" : "Connecting... queued",
       });
       return false;
+    }
+  },
+
+  submitAudioTurn: async (
+    blob: Blob,
+    opts?: { recentContext?: string; mode?: "auto" | "local"; keepListening?: boolean }
+  ) => {
+    const { bill, lang, clientSeq, onReadback } = get();
+    if (!bill) {
+      return { ok: false, transcript: "", billRotated: false, clarify: false };
+    }
+
+    const nextSeq = clientSeq + 1;
+    set({
+      micState: opts?.keepListening ? "listening" : "processing",
+      clarify: null,
+      clientSeq: nextSeq,
+    });
+
+    try {
+      const form = new FormData();
+      form.append("file", blob, blob.type.includes("wav") ? "audio.wav" : "audio.webm");
+      form.append("billId", bill.id);
+      form.append("lang", lang);
+      form.append("clientSeq", String(nextSeq));
+      if (opts?.recentContext) form.append("recentContext", opts.recentContext);
+      if (opts?.mode) form.append("mode", opts.mode);
+
+      const res = await fetch("/api/voice-turn", {
+        method: "POST",
+        body: form,
+      });
+      if (!res.ok) throw new Error("Voice turn failed");
+      const data = await res.json();
+
+      const transcript = String(data.transcript ?? "").trim();
+      if (!transcript && !data.bill) {
+        if (!opts?.keepListening) set({ micState: "idle" });
+        return { ok: false, transcript: "", billRotated: false, clarify: false };
+      }
+
+      const isFinished =
+        data.intentName === "FINISH_BILL" &&
+        !data.question &&
+        (data.bill?.lines?.length ?? 0) > 0;
+
+      set({
+        bill: data.bill ?? bill,
+        todayTotal: data.todayTotal ?? get().todayTotal,
+        pendingQuestion: data.question ?? null,
+        clarify: data.clarify ?? null,
+        queryResult: data.queryResult ?? null,
+        finalTranscript: transcript || get().finalTranscript,
+        readbackText: data.readback?.text ?? get().readbackText,
+        toast: isFinished
+          ? `Bill #${String(data.bill.billNo).padStart(4, "0")} saved · New bill started`
+          : (data.toast ?? null),
+        micState: opts?.keepListening ? "listening" : "idle",
+        isOffline: false,
+      });
+
+      if (data.readback?.text && onReadback) {
+        // Trigger Kore audio playback asynchronously so UI updates immediately (~1.5s)
+        void onReadback(data.readback.text, data.readback.lang ?? lang);
+      }
+
+      if (isFinished) {
+        await get().newBill({ keepFeedback: true });
+      }
+
+      return {
+        ok: Boolean(transcript && !data.clarify),
+        transcript,
+        billRotated: isFinished,
+        clarify: Boolean(data.clarify),
+      };
+    } catch {
+      set({
+        micState: opts?.keepListening ? "listening" : "idle",
+        toast: "Voice request failed — retrying or try typing below",
+      });
+      return { ok: false, transcript: "", billRotated: false, clarify: false };
     }
   },
 

@@ -6,7 +6,7 @@ const EnvSchema = z.object({
     .enum(["auto", "gemini", "groq", "anthropic", "fixture"])
     .default("auto"),
   GEMINI_API_KEY: z.string().optional().default(""),
-  GEMINI_MODEL: z.string().default("gemini-3.1-flash-lite"),
+  GEMINI_MODEL: z.string().default("gemini-3.5-flash-lite"),
   GEMINI_STT_MODEL: z.string().default("gemini-3.5-transcribe"),
   GEMINI_TTS_MODEL: z.string().default("gemini-3.8-flash-lite-tts"),
   GROQ_API_KEY: z.string().optional().default(""),

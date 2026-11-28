@@ -6,8 +6,17 @@ import { LLM_TIMEOUT_MS } from "@/config/constants";
 import { getEnv } from "@/config/env";
 import { normalizeText } from "@/engine/normalize";
 import type { Bill, Lang, Question } from "@/engine/types";
-import { IntentSchema, type Intent } from "./intent.schema";
-import { buildRequestContext, STATIC_SYSTEM_PROMPT } from "./prompt";
+import {
+  IntentSchema,
+  MultimodalVoiceTurnSchema,
+  type Intent,
+  type MultimodalVoiceTurn,
+} from "./intent.schema";
+import {
+  buildRequestContext,
+  MULTIMODAL_VOICE_PROMPT,
+  STATIC_SYSTEM_PROMPT,
+} from "./prompt";
 
 let fixtureMap: Record<string, Intent> | null = null;
 
@@ -67,9 +76,9 @@ async function parseWithGemini(
 ): Promise<Intent> {
   const modelsToTry = [
     model,
-    "gemini-3.1-flash-lite",
     "gemini-3.5-flash-lite",
     "gemini-3.5-flash",
+    "gemini-3.1-flash-lite",
   ].filter(Boolean);
   const uniqueModels = [...new Set(modelsToTry)];
 
@@ -276,4 +285,110 @@ export async function parseWithLlm(params: {
     userContent
   );
   return { ...anthropicRes, fromFixture: false };
+}
+
+export async function parseAudioTurnWithGemini(params: {
+  base64Audio: string;
+  mimeType: string;
+  lang: Lang;
+  bill: Bill;
+  pendingQuestion?: Question | null;
+  customerNames: string[];
+  recentContext?: string;
+}): Promise<MultimodalVoiceTurn> {
+  const env = getEnv();
+  if (!env.GEMINI_API_KEY) {
+    throw new Error("GEMINI_API_KEY not configured");
+  }
+
+  const contextJson = buildRequestContext({
+    transcript: "<audio attached>",
+    lang: params.lang,
+    bill: params.bill,
+    pendingQuestion: params.pendingQuestion,
+    customerNames: params.customerNames,
+    recentContext: params.recentContext,
+  });
+
+  const modelsToTry = [
+    env.GEMINI_MODEL,
+    "gemini-3.5-flash-lite",
+    "gemini-3.5-flash",
+    "gemini-3.1-flash-lite",
+  ].filter(Boolean);
+  const uniqueModels = [...new Set(modelsToTry)];
+
+  let lastError: Error | null = null;
+  for (const candidateModel of uniqueModels) {
+    try {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+        candidateModel
+      )}:generateContent?key=${encodeURIComponent(env.GEMINI_API_KEY)}`;
+
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(LLM_TIMEOUT_MS),
+        body: JSON.stringify({
+          systemInstruction: {
+            parts: [{ text: MULTIMODAL_VOICE_PROMPT }],
+          },
+          contents: [
+            {
+              role: "user",
+              parts: [
+                { text: contextJson },
+                {
+                  inlineData: {
+                    mimeType: params.mimeType,
+                    data: params.base64Audio,
+                  },
+                },
+              ],
+            },
+          ],
+          generationConfig: {
+            temperature: 0,
+            maxOutputTokens: 512,
+            responseMimeType: "application/json",
+          },
+        }),
+      });
+
+      if (!res.ok) {
+        throw new Error(`Gemini multimodal API ${res.status}`);
+      }
+
+      const data = (await res.json()) as {
+        candidates?: Array<{
+          content?: { parts?: Array<{ text?: string }> };
+        }>;
+      };
+      const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (!rawText) {
+        return { transcript: "", intent: UNKNOWN_INTENT };
+      }
+
+      const jsonParsed = JSON.parse(rawText);
+      const parsed = MultimodalVoiceTurnSchema.safeParse(jsonParsed);
+      if (parsed.success) {
+        return parsed.data;
+      }
+
+      // If LLM returned flat Intent or partial transcript, try recovering transcript + intent
+      const transcript =
+        typeof jsonParsed?.transcript === "string" ? jsonParsed.transcript : "";
+      const fallbackIntent = IntentSchema.safeParse(
+        jsonParsed?.intent ?? jsonParsed
+      );
+      return {
+        transcript,
+        intent: fallbackIntent.success ? fallbackIntent.data : UNKNOWN_INTENT,
+      };
+    } catch (err) {
+      lastError = err instanceof Error ? err : new Error(String(err));
+    }
+  }
+
+  throw lastError ?? new Error("Gemini multimodal audio turn failed");
 }

@@ -7,6 +7,9 @@ const TtsSchema = z.object({
   lang: z.enum(["hi", "bn", "en"]).default("en"),
 });
 
+// Cache rate-limited TTS models for 5 minutes so we don't waste roundtrips on 429 models
+const ttsCooldownUntil = new Map<string, number>();
+
 function wrapPcm16AsWav(pcm: Buffer, sampleRate = 24000, channels = 1): Buffer {
   const header = Buffer.alloc(44);
   const byteRate = sampleRate * channels * 2;
@@ -40,14 +43,18 @@ export async function POST(req: Request) {
     if (env.GEMINI_API_KEY) {
       const candidateModels = [
         env.GEMINI_TTS_MODEL,
-        "gemini-3.8-flash-tts",
         "gemini-3.8-flash-lite-tts",
         "gemini-3.1-flash-tts-preview",
+        "gemini-3.8-flash-tts",
         "gemini-2.5-flash-preview-tts",
       ].filter(Boolean);
       const uniqueModels = [...new Set(candidateModels)];
+      const now = Date.now();
 
       for (const model of uniqueModels) {
+        const until = ttsCooldownUntil.get(model) ?? 0;
+        if (until > now) continue;
+
         try {
           const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
             model
@@ -71,6 +78,9 @@ export async function POST(req: Request) {
 
           if (!res.ok) {
             console.warn(`Gemini TTS model ${model} failed with status ${res.status}`);
+            if (res.status === 429) {
+              ttsCooldownUntil.set(model, now + 5 * 60 * 1000);
+            }
             continue;
           }
 

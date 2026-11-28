@@ -92,7 +92,11 @@ export function apply(intent: Intent, ctx: EngineContext): EngineResult {
     const addedLines: BillLine[] = [];
 
     for (const spoken of intent.items) {
-      const resolved = resolveItem(spoken.name, workingCatalogue);
+      const resolved = resolveItem(
+        spoken.name,
+        workingCatalogue,
+        Boolean(spoken.exact_match)
+      );
       let item: ItemRecord;
       let isNewItem = false;
 
@@ -211,13 +215,56 @@ export function apply(intent: Intent, ctx: EngineContext): EngineResult {
       };
     }
 
-    const item = workingCatalogue.find((c) => c.id === line.itemId);
+    let item = workingCatalogue.find((c) => c.id === line.itemId);
     const changes = intent.changes;
     const newQty = changes?.qty ? roundQty(changes.qty) : line.qty;
     const newUnit = changes?.unit ?? line.unit;
     const oneTime = changes?.one_time ?? false;
+    let isSwappedNewItem = false;
+
     if (changes?.name && changes.name.trim()) {
-      line.nameSnapshot = changes.name.trim();
+      const trimmedName = changes.name.trim();
+      if (changes.exact_name) {
+        const resolved = resolveItem(trimmedName, workingCatalogue, true);
+        if ("item" in resolved) {
+          item = resolved.item;
+        } else {
+          isSwappedNewItem = true;
+          const newItem: ItemRecord = {
+            id: newId(),
+            shopId: ctx.shopId,
+            name: resolved.newItem.name,
+            nameNorm: resolved.newItem.nameNorm,
+            aliases: [resolved.newItem.nameNorm],
+            defaultUnit: newUnit,
+            pricePerUnit: null,
+            priceSource: null,
+            timesUsed: 0,
+            lastUpdated: ctx.now,
+          };
+          workingCatalogue.push(newItem);
+          effects.push({
+            type: "upsertItem",
+            item: {
+              id: newItem.id,
+              shopId: newItem.shopId,
+              name: newItem.name,
+              nameNorm: newItem.nameNorm,
+              aliases: newItem.aliases,
+              defaultUnit: newItem.defaultUnit,
+              pricePerUnit: null,
+              priceSource: null,
+              timesUsed: 0,
+              isNew: true,
+            },
+          });
+          item = newItem;
+        }
+        line.itemId = item.id;
+        line.nameSnapshot = item.name;
+      } else {
+        line.nameSnapshot = trimmedName;
+      }
     }
     let toast: string | undefined;
 
@@ -226,7 +273,7 @@ export function apply(intent: Intent, ctx: EngineContext): EngineResult {
         qty: newQty,
         lineUnit: newUnit,
         item,
-        isNewItem: false,
+        isNewItem: isSwappedNewItem,
         billId: bill.id,
         spokenPriceRupees: changes.price,
         spokenBasis: null,
@@ -247,15 +294,27 @@ export function apply(intent: Intent, ctx: EngineContext): EngineResult {
         );
       }
     } else if (item) {
-      // Qty or unit changed without new spoken price: keep existing rate if unit same, else re-fill from memory
+      // Qty/unit/name changed without new spoken price: keep existing rate on line if unit matches & rate exists
       if (newUnit === line.unit && line.rate !== null) {
         line.qty = newQty;
+        if (isSwappedNewItem) {
+          line.flags = line.flags.filter((f) => f !== "price_needed");
+          effects.push({
+            type: "upsertItem",
+            item: {
+              ...item,
+              pricePerUnit: line.rate,
+              priceSource: "owner_spoken",
+              timesUsed: item.timesUsed + 1,
+            },
+          });
+        }
       } else {
         const filled = fillPrice({
           qty: newQty,
           lineUnit: newUnit,
           item,
-          isNewItem: false,
+          isNewItem: isSwappedNewItem,
           billId: bill.id,
         });
         line.qty = newQty;
