@@ -1,5 +1,5 @@
 export const hi = {
-  appName: "बोली-क्वोट",
+  appName: "क्वोट",
   tagline: "बिल बोलें, कीबोर्ड छोड़ें",
   nav: {
     counter: "काउंटर",

@@ -2,8 +2,8 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Boli-Quote — Voice Billing",
-  description: "Speak the bill, skip the keyboard. Voice-first billing for India's shop counters.",
+  title: "Quote — Voice Billing",
+  description: "Speak the bill naturally while packing. Voice-first billing for India's shop counters.",
 };
 
 export const viewport: Viewport = {

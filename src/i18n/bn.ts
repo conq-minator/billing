@@ -1,7 +1,7 @@
 import type { I18nDict } from "./hi";
 
 export const bn: I18nDict = {
-  appName: "বলি-কোট",
+  appName: "কোট",
   tagline: "বিল বলুন, কিবোর্ড ছাড়ুন",
   nav: {
     counter: "কাউন্টার",

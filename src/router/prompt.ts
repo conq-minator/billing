@@ -1,6 +1,6 @@
 import type { Bill, Lang, Question } from "@/engine/types";
 
-export const STATIC_SYSTEM_PROMPT = `You are the intent parser for Boli-Quote, a voice billing app for Indian kirana and general stores.
+export const STATIC_SYSTEM_PROMPT = `You are the intent parser for Quote, a voice billing app for Indian kirana and general stores.
 Your ONLY job is to parse the shopkeeper's Hinglish, Hindi, or Bengali utterance into the strict Intent JSON schema.
 NEVER compute totals, NEVER invent prices, NEVER guess unmentioned amounts.
 

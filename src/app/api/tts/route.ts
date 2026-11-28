@@ -7,7 +7,7 @@ const TtsSchema = z.object({
   lang: z.enum(["hi", "bn", "en"]).default("en"),
 });
 
-// Cache rate-limited TTS models for 8 seconds so we don't spam 429 endpoints
+// Cache rate-limited TTS models for 8 seconds
 const ttsCooldownUntil = new Map<string, number>();
 
 function wrapPcm16AsWav(pcm: Buffer, sampleRate = 24000, channels = 1): Buffer {
@@ -44,10 +44,10 @@ export async function POST(req: Request) {
     if (geminiKeys.length > 0) {
       const candidateModels = [
         env.GEMINI_TTS_MODEL,
+        "gemini-2.5-flash-preview-tts",
         "gemini-3.8-flash-lite-tts",
         "gemini-3.1-flash-tts-preview",
         "gemini-3.8-flash-tts",
-        "gemini-2.5-flash-preview-tts",
       ].filter(Boolean);
       const uniqueModels = [...new Set(candidateModels)];
       const now = Date.now();
@@ -80,9 +80,10 @@ export async function POST(req: Request) {
             });
 
             if (!res.ok) {
-              console.warn(`Gemini TTS model ${model} failed with status ${res.status}`);
+              const errBody = await res.text();
+              console.warn(`Gemini TTS model ${model} failed (${res.status}): ${errBody.slice(0, 150)}`);
               if (res.status === 429) {
-                ttsCooldownUntil.set(cooldownKey, now + 8 * 1000);
+                ttsCooldownUntil.set(cooldownKey, now + 15 * 1000);
               }
               continue;
             }
@@ -117,6 +118,7 @@ export async function POST(req: Request) {
               headers: {
                 "Content-Type": contentType,
                 "Cache-Control": "public, max-age=86400",
+                "X-TTS-Source": "gemini-kore",
               },
             });
           } catch (err) {
@@ -124,15 +126,12 @@ export async function POST(req: Request) {
           }
         }
       }
-
-      return NextResponse.json(
-        { error: "Gemini TTS error across candidate models and keys" },
-        { status: 502 }
-      );
     }
 
+    // When Gemini TTS cloud quota is exhausted or rate-limited on free tier,
+    // return 503 so client-side smoothly falls back to browser synthesis
     return NextResponse.json(
-      { error: "No server TTS provider configured" },
+      { error: "Gemini TTS quota exceeded or unavailable; client will use Web Speech fallback", fallback: "browser" },
       { status: 503 }
     );
   } catch (err) {

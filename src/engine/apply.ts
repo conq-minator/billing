@@ -371,6 +371,23 @@ export function apply(intent: Intent, ctx: EngineContext): EngineResult {
 
     bill.status = bill.status === "edited" ? "edited" : "final";
     bill.finalizedAt = bill.finalizedAt ?? ctx.now;
+
+    // Default to fully paid if not explicitly marked as due or split
+    if (bill.paidCash === 0 && bill.paidUpi === 0 && bill.balanceDue === bill.total) {
+      bill.paidCash = bill.total;
+      bill.balanceDue = 0;
+      effects.push({
+        type: "payment",
+        row: {
+          shopId: ctx.shopId,
+          customerId: bill.customerId,
+          billId: bill.id,
+          amount: bill.total,
+          mode: "cash",
+        },
+      });
+    }
+
     bill.sessionState.phase = "AWAITING_PAYMENT";
     return {
       bill,

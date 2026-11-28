@@ -1,7 +1,7 @@
 import type { I18nDict } from "./hi";
 
 export const en: I18nDict = {
-  appName: "Boli-Quote",
+  appName: "Quote",
   tagline: "Speak the bill, skip the keyboard.",
   nav: {
     counter: "Counter",

@@ -96,10 +96,8 @@ export async function GET(
             <div style={{ display: "flex", flexDirection: "column", fontSize: "13px", color: "#57534e" }}>
               <span>{vm.paidText}</span>
               <span>{`Balance Due: ${vm.balanceDueText}`}</span>
-              <span style={{ marginTop: "6px" }}>Made with Boli-Quote</span>
+              <span style={{ marginTop: "6px" }}>Made with Quote</span>
             </div>
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={qrDataUrl} alt="UPI QR" width={110} height={110} />
           </div>
         </div>
       ),

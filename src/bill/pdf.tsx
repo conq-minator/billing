@@ -135,7 +135,7 @@ export function BillPdf({
         </View>
 
         <Text style={styles.footer}>
-          Thank you! Visit again · Made with Boli-Quote
+          Thank you! Visit again · Made with Quote
         </Text>
       </Page>
     </Document>

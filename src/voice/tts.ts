@@ -15,12 +15,15 @@ export async function speakReadback(
 ): Promise<void> {
   if (typeof window === "undefined" || !text.trim()) return;
 
-  // Always cancel any browser robotic synthesis so voices NEVER clash
+  // Always stop previous synthesis / audio before starting new speech
   if ("speechSynthesis" in window) {
-    window.speechSynthesis.cancel();
+    try {
+      window.speechSynthesis.cancel();
+    } catch {
+      // Ignore synthesis cancel errors
+    }
   }
 
-  // Stop any previous audio track before starting a new one
   if (currentAudio) {
     try {
       currentAudio.pause();
@@ -34,7 +37,7 @@ export async function speakReadback(
 
   const key = `${lang}:${text}`;
 
-  // Default to Gemini Kore Voice
+  // 1. Try Gemini Kore Voice first
   if (provider === "gemini") {
     try {
       let audioUrl = memoryCache.get(key);
@@ -58,10 +61,9 @@ export async function speakReadback(
         audio.onended = () => {
           if (currentAudio === audio) {
             currentAudio = null;
-            // Small tail buffer to avoid speaker echo
             setTimeout(() => {
               if (!currentAudio) speakingFlag = false;
-            }, 350);
+            }, 300);
           }
         };
         audio.onerror = () => {
@@ -72,31 +74,41 @@ export async function speakReadback(
         };
         try {
           await audio.play();
+          return;
         } catch (playErr) {
-          console.warn("Audio playback interrupted or restricted:", playErr);
+          console.warn("Audio element play failed, falling back to speech synthesis:", playErr);
           if (currentAudio === audio) {
             currentAudio = null;
             speakingFlag = false;
           }
         }
-        return;
       }
     } catch (err) {
-      speakingFlag = false;
-      console.warn("Gemini TTS audio play failed:", err);
+      console.warn("Gemini TTS audio fetch failed, falling back to speech synthesis:", err);
     }
   }
 
-  // Fallback to browser synthesis ONLY if explicitly configured as browser provider
-  if (provider === "browser" && "speechSynthesis" in window) {
-    const utter = new SpeechSynthesisUtterance(text);
-    utter.lang = lang === "bn" ? "bn-IN" : lang === "hi" ? "hi-IN" : "en-IN";
-    utter.rate = 1.0;
-    window.speechSynthesis.speak(utter);
+  // 2. Seamless local Web Speech fallback so voice readback NEVER completely stops
+  if ("speechSynthesis" in window) {
+    try {
+      const utter = new SpeechSynthesisUtterance(text);
+      utter.lang = lang === "bn" ? "bn-IN" : lang === "hi" ? "hi-IN" : "en-IN";
+      utter.rate = 1.0;
+      speakingFlag = true;
+      utter.onend = () => {
+        speakingFlag = false;
+      };
+      utter.onerror = () => {
+        speakingFlag = false;
+      };
+      window.speechSynthesis.speak(utter);
+    } catch (synthErr) {
+      console.warn("SpeechSynthesis error:", synthErr);
+      speakingFlag = false;
+    }
   }
 }
 
 export function prewarmTts(provider: "gemini" | "browser" = "gemini"): void {
-  // No-op: avoid consuming Gemini TTS free-tier quota on page load; audio caches dynamically on first speak
   void provider;
 }

@@ -1,6 +1,5 @@
 import { eq } from "drizzle-orm";
 import { notFound } from "next/navigation";
-import { generateQrSvg } from "@/bill/upi";
 import { toBillViewModel } from "@/bill/viewModel";
 import { getDb } from "@/db/client";
 import { getShopRow, loadBillById } from "@/db/repo/bills";
@@ -26,7 +25,6 @@ export default async function PublicBillPage(props: {
   if (!shopRow) notFound();
 
   const vm = toBillViewModel(bill, shopRow, "hi");
-  const qrSvg = await generateQrSvg(vm.upiUri);
 
   return (
     <main className="mx-auto min-h-dvh max-w-md bg-stone-50 p-4">
@@ -87,10 +85,6 @@ export default async function PublicBillPage(props: {
         </div>
 
         <div className="mt-5 flex flex-col items-center gap-3">
-          <div
-            className="h-48 w-48 rounded-xl border border-stone-200 p-2"
-            dangerouslySetInnerHTML={{ __html: qrSvg }}
-          />
           <a
             href={vm.upiUri}
             className="flex min-h-[48px] w-full items-center justify-center rounded-xl bg-orange-600 px-4 text-sm font-bold text-white hover:bg-orange-700"
@@ -100,7 +94,7 @@ export default async function PublicBillPage(props: {
         </div>
 
         <p className="mt-4 text-center text-xs text-stone-400">
-          Thank you! Phir aaiye · Made with Boli-Quote
+          Thank you! Phir aaiye · Made with Quote
         </p>
       </div>
     </main>

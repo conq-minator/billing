@@ -16,6 +16,17 @@ const UpdateItemSchema = z.object({
   aliases: z.array(z.string()).optional(),
 });
 
+const CreateItemSchema = z.object({
+  name: z.string().min(1),
+  defaultUnit: Unit.default("unit"),
+  priceRupees: z.number().nonnegative().nullable().optional(),
+  aliases: z.array(z.string()).default([]),
+});
+
+const DeleteItemSchema = z.object({
+  id: z.string().uuid(),
+});
+
 export async function GET() {
   try {
     const db = getDb();
@@ -28,6 +39,51 @@ export async function GET() {
   } catch (err) {
     console.error("GET /api/items error:", err);
     return NextResponse.json({ error: "Failed to load items" }, { status: 500 });
+  }
+}
+
+export async function POST(req: Request) {
+  try {
+    const body = await req.json();
+    const parsed = CreateItemSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json({ error: "Invalid item creation", details: parsed.error }, { status: 400 });
+    }
+
+    const db = getDb();
+    const { name, defaultUnit, priceRupees, aliases } = parsed.data;
+    const pricePerUnit =
+      priceRupees === undefined || priceRupees === null
+        ? null
+        : rupeesToPaise(priceRupees);
+
+    const [created] = await db
+      .insert(items)
+      .values({
+        shopId: DEMO_SHOP_ID,
+        name,
+        nameNorm: normalizeItemName(name),
+        defaultUnit,
+        pricePerUnit,
+        priceSource: pricePerUnit !== null ? "owner_edited" : null,
+        aliases,
+      })
+      .returning();
+
+    if (pricePerUnit !== null) {
+      await db.insert(priceHistory).values({
+        itemId: created.id,
+        pricePerUnit,
+        unit: created.defaultUnit,
+        source: "owner_edited",
+        billId: null,
+      });
+    }
+
+    return NextResponse.json({ item: created }, { status: 201 });
+  } catch (err) {
+    console.error("POST /api/items error:", err);
+    return NextResponse.json({ error: "Failed to create item" }, { status: 500 });
   }
 }
 
@@ -79,5 +135,30 @@ export async function PUT(req: Request) {
   } catch (err) {
     console.error("PUT /api/items error:", err);
     return NextResponse.json({ error: "Failed to update item" }, { status: 500 });
+  }
+}
+
+export async function DELETE(req: Request) {
+  try {
+    const body = await req.json();
+    const parsed = DeleteItemSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json({ error: "Invalid item deletion" }, { status: 400 });
+    }
+
+    const db = getDb();
+    const { id } = parsed.data;
+    // Delete associated price history first if any
+    await db.delete(priceHistory).where(eq(priceHistory.itemId, id));
+    const [deleted] = await db.delete(items).where(eq(items.id, id)).returning();
+
+    if (!deleted) {
+      return NextResponse.json({ error: "Item not found" }, { status: 404 });
+    }
+
+    return NextResponse.json({ success: true, item: deleted });
+  } catch (err) {
+    console.error("DELETE /api/items error:", err);
+    return NextResponse.json({ error: "Failed to delete item" }, { status: 500 });
   }
 }
