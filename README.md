@@ -1,97 +1,196 @@
-# Boli-Quote — Voice Billing for India's Shop Counters
+# Boli-Quote (बोली-Quote) — Voice Billing for India's Shop Counters
 
-> **"On a busy day, the keyboard is the bottleneck. We removed it."**
+> **"On a busy counter, the keyboard is the bottleneck. We eliminated it."**
 
-Boli-Quote lets a shopkeeper **speak the bill while packing the bag**. By the time the bag is packed, the bill is ready: itemised, priced from memory, discount applied, total read back, UPI QR on screen, WhatsApp-ready.
+Boli-Quote enables local kirana store owners and small merchants to **speak the bill naturally while packing the customer's grocery bag**. By the time the bag is packed, the bill is ready: items recognized, prices matched from shop memory, discounts computed, total spoken back in a natural human voice, UPI QR generated on screen, and WhatsApp payment links ready to share.
 
 ```
 "Aashirvaad atta 5 kilo, toor dal 1 kilo, Maggi 4 packet, Amul doodh 2, Surf ek … bas"
-        ↓  (≈1.5 s per utterance)
-5 lines · prices auto-filled · "Total ₹672. 5 item. UPI ya cash?" · "UPI" → QR on screen
+        ↓  (~1.5s live conversational turn)
+5 lines added · Prices auto-filled · Spoken audio readback: "Total ₹672. 5 item. UPI ya cash?" · "UPI" → Dynamic QR on screen
 ```
 
-- **Hackathon:** Scaler × Wispr Flow — *India Runs on Voice* (track: Small Business)
-- **Languages:** Hindi / Hinglish (primary) + one regional language (default **Bengali**)
-- **Price:** **100% free.** No pricing, subscriptions, paywalls or "Pro" tiers — anywhere.
-- **Built with:** [Wispr Flow](https://wisprflow.ai) for hands-free development (see [BUILT_WITH_FLOW.md](BUILT_WITH_FLOW.md)). Wispr Flow is *not* the in-app speech engine.
+- **Hackathon:** Scaler × Wispr Flow — *India Runs on Voice* (Track: Small Business)
+- **Primary Languages:** Hindi, Hinglish, Indian English, and Bengali (বাংলা)
+- **Zero Configuration:** Evaluators & judges can run the entire system locally with a single Docker command — **no API keys, manual setup, or database installation required.**
 
 ---
 
-## Status
+## ⚡ Quick Evaluation Guide for Judges
 
-📄 **Docs phase.** No application code exists yet. The docs below are the source of truth; an AI coding agent builds the product from them, milestone by milestone.
+You can run Boli-Quote in two ways: via **Docker** (recommended for evaluation) or via **pnpm/Node.js**.
 
-Current progress is always in [MEMORY.md](MEMORY.md).
+### Option A: Run with Docker (Fastest, Zero Config)
 
----
+The repository includes a production multi-stage `Dockerfile` and `docker-compose.yml` pre-configured with embedded PGlite database and fallback API keys.
 
-## Documentation map (read in this order)
+1. **Clone and enter the directory:**
+   ```bash
+   git clone https://github.com/conq-minator/billing.git
+   cd billing
+   ```
 
-| # | File | What it is | Who reads it |
-|---|------|-----------|--------------|
-| 1 | [AGENTS.md](AGENTS.md) | Rules every AI coding agent must follow in this repo | AI agents (mandatory) |
-| 2 | [docs/PRD.md](docs/PRD.md) | Product requirements — every behaviour, rule and acceptance test | Everyone |
-| 3 | [docs/TECH_STACK.md](docs/TECH_STACK.md) | Which technologies we use, exact versions policy, and why | Engineers / agents |
-| 4 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | System design, data model, intent contract, engine, APIs, folder layout | Engineers / agents |
-| 5 | [docs/BUILD_PLAN.md](docs/BUILD_PLAN.md) | The most efficient build order, task by task, with "done when" checks | Engineers / agents |
-| 6 | [docs/DEMO.md](docs/DEMO.md) | 3-minute demo script, demo-day checklist, backup plan | Presenter |
-| 7 | [MEMORY.md](MEMORY.md) | Running log of what changed in every session / commit + current state | Agents (read first, write last) |
-| 8 | [BUILT_WITH_FLOW.md](BUILT_WITH_FLOW.md) | Log of hands-free build sessions with Wispr Flow (submission evidence) | Judges |
-| — | [CLAUDE.md](CLAUDE.md) | Pointer for Claude Code → imports AGENTS.md | Claude Code |
+2. **Launch with Docker Compose:**
+   ```bash
+   docker compose up --build
+   ```
+   *Or with pure Docker:*
+   ```bash
+   docker build -t boli-quote .
+   docker run -d -p 3000:3000 --name quote-app boli-quote
+   ```
 
----
-
-## What the product does (one screen does 90% of the work)
-
-1. **Speak items** → lines appear live on the bill (fuzzy + alias matching, Hindi/Bengali number words, units).
-2. **Prices fill themselves** from the shop's memory (`auto` badge). Unknown prices are flagged and asked **once, at the end**.
-3. **Edit by voice or tap** — "dal 2 kilo kar do", "chawal hata do", "nahi nahi, ek hi", or tap any cell.
-4. **It learns** — change a price once and it's remembered ("sirf is baar" for one-time overrides). Ambiguous discounts are asked until the owner's habit is learned (≥5 answers, ≥80% agreement).
-5. **Finish** — "bas" → short spoken readback → "UPI" (big QR), "cash", "udhaar", or partial.
-6. **Share** — PDF / PNG / 58 mm print, and a public `/b/<id>` page with a Pay-with-UPI button for WhatsApp.
-7. **Aaj ka hisaab** — voice queries for today's sales, dues, customer balance, price history, reminders via `wa.me`.
+3. **Open the App:**
+   Visit **[http://localhost:3000](http://localhost:3000)** in Chrome, Edge, or Safari.
+   - The database initializes and seeds automatically on first boot.
+   - Speak into the mic or test hands-free Voice Call mode immediately!
 
 ---
 
-## Quick start (once code exists)
+### Option B: Run Locally with Node.js & pnpm
 
-```powershell
+**Prerequisites:** Node.js v20+ and pnpm v9+ (`npm i -g pnpm`)
+
+```bash
+# 1. Install dependencies
 pnpm install
-```
-```powershell
-Copy-Item .env.example .env.local
-```
-```powershell
-pnpm db:migrate; pnpm db:seed
-```
-```powershell
+
+# 2. Database migration & seed sample items (~40 grocery items + 5 customers)
+pnpm db:migrate
+pnpm db:seed
+
+# 3. Start development server
 pnpm dev
 ```
+Open **[http://localhost:3000](http://localhost:3000)**.
 
-Open http://localhost:3000 on a phone or tablet on the same network (use HTTPS tunnel for mic access on non-localhost — see TECH_STACK.md §Local HTTPS).
-
-Useful scripts (defined in M1):
-
-| Script | Purpose |
-|--------|---------|
-| `pnpm dev` | Run the app |
-| `pnpm test` | Unit tests (engine, parser fixtures) |
-| `pnpm test:e2e` | Playwright acceptance tests (transcript injection, no mic needed) |
-| `pnpm db:seed` | Seed demo shop, ~40 items, 5 customers |
-| `pnpm demo:reset` | One-click reset to seed data (also a button in Settings → Demo) |
+To run the automated verification test suites:
+```bash
+pnpm test          # 77 unit & integration tests across engine, math, numbers, and PGlite
+pnpm typecheck     # Complete TypeScript check
+```
 
 ---
 
-## Out of scope (never build)
+## 🎙️ How to Use & Experience the Product
 
-Pricing / subscriptions / paywalls · login / OTP · WhatsApp Business API · auto-sending messages · inventory / stock · GST filing · more than 2 languages.
-
-If asked about the business model: *"It's free. Our goal is adoption by millions of shops. A free voice billing layer can later support credit/payments partnerships, but that is not in this build."*
+| Feature | How to test it | What happens |
+|---|---|---|
+| **Voice Call Mode (Live Auto)** | Click the **Start Voice Call** button | Continuous conversational VAD loop. Speak items at normal conversational speed with pauses; items populate in ~1.5 seconds without pressing any buttons. |
+| **Wake Word Standby (Optional)** | Toggle `"Require 'Quote' / 'Code' wake word"` | The assistant stays in standby until you say *"Quote"*, *"Code"*, or *"Hey Code"*, and activates hands-free. |
+| **Tap to Speak / Hold to Talk** | Switch dropdown to **Tap** or **Hold** | Traditional single-shot mic button for noisy counters or specific customer dictation. |
+| **Price Memory & Auto-pricing** | Say: *"Basmati chawal 1 kg"* | Finds Basmati Chawal in shop memory and fills ₹90/kg automatically with an `auto` badge. |
+| **Fuzzy Matching & Synonyms** | Say: *"Doodh 2 packet"* | Matches `Amul Gold Milk 500ml` from alias memory. |
+| **Correction & Edits** | Say: *"Basmati chawal hata do, sirf 2 packet Maggi"* | Real-time bill mutation — removes rice and updates Maggi without resetting the bill. |
+| **Voice Readback (Gemini Kore)** | Say: *"Bas"* or click **Finish Bill** | Assistant reads back the items & total in Hindi/English with Gemini's Kore voice. |
+| **One-Click UPI & WhatsApp** | Click **UPI** | Generates dynamic UPI QR code with exact payable amount and customer deep link. |
+| **Thermal Printing / PDF / PNG** | Click **Print** or **Export** | Generates clean 58mm / 80mm thermal receipt previews and downloadable invoices. |
+| **Aaj Ka Hisaab (Daily Ledger)** | Go to `/hisaab` or click **Hisaab** | Live summary of today's total cash collected, UPI payments, and pending customer dues (*Udhaar*). |
 
 ---
 
-## Licence
+## 🏗️ Architecture & Technology Stack
 
-MIT (hackathon submission).
+```
+           [Counter Shopkeeper Speech]
+                       │
+         ┌─────────────▼──────────────┐
+         │     MicButton (Client)     │
+         │  VAD + Web Audio API (16k) │
+         └─────────────┬──────────────┘
+                       │ Audio Stream (PCM 16kHz)
+         ┌─────────────▼──────────────┐
+         │   /api/voice-turn Route    │
+         │   Single-shot Multimodal   │
+         └───────┬──────────────┬─────┘
+                 │              │
+    Primary STT & Intent    Rotating Fallback
+                 │              │
+         ┌───────▼──────┐ ┌─────▼───────┐
+         │ Gemini 3.5   │ │ Groq Llama  │
+         │ Flash-Lite   │ │ 3.3 70B +   │
+         │ Multi-Key    │ │ Whisper v3  │
+         └───────┬──────┘ └─────┬───────┘
+                 └───────┬──────┘
+                         │ Structured Line Intent
+         ┌───────────────▼──────────────┐
+         │  Boli Core Engine (In-Memory) │
+         │  - Indic Number Normalizer   │
+         │  - Fuse.js Alias Matcher     │
+         │  - Deterministic Math Round  │
+         └───────────────┬──────────────┘
+                         │
+         ┌───────────────▼──────────────┐
+         │   PGlite Embedded Database   │
+         │   Drizzle ORM (Zero latency) │
+         └───────────────┬──────────────┘
+                         │ Readback text
+         ┌───────────────▼──────────────┐
+         │      /api/tts Route          │
+         │  Gemini Kore Prebuilt Voice  │
+         └──────────────────────────────┘
+```
 
-<sub>Made with Boli-Quote · Speak the bill, skip the keyboard.</sub>
+- **Framework:** Next.js 15 (App Router, React 19, Tailwind CSS v4).
+- **Embedded Database:** **PGlite** (`@electric-sql/pglite`) — Full PostgreSQL engine compiled to WebAssembly running in-process. Zero external database servers required; persists locally to `.pglite/`.
+- **Multimodal AI & Speech:**
+  - **Live Turn Parsing:** Gemini 3.5 Flash-Lite multimodal audio intent parsing with seamless 3-key rotation (`GEMINI_API_KEY_1/2/3`) on rate limits.
+  - **Speech-to-Text Fallback:** Groq `whisper-large-v3-turbo` for rapid secondary cloud STT (~350ms).
+  - **Natural Readback Voice:** Gemini Voice API with prebuilt `Kore` voice.
+- **Edge & Cloud Deployment:** Configured with `wrangler.toml` for Cloudflare Workers/OpenNext runtime.
+
+---
+
+## 📁 Repository Structure
+
+```
+billing/
+├── Dockerfile                 # Multi-stage lightweight production container
+├── docker-compose.yml         # One-command execution with persistent volume
+├── docker-entrypoint.sh       # Automated migration & seed runner
+├── wrangler.toml              # Cloudflare Workers configuration
+├── src/
+│   ├── app/                   # Next.js App Router (Pages, Bills, APIs)
+│   │   ├── api/voice-turn/    # Single-shot audio-to-intent engine
+│   │   ├── api/stt/session/   # Multi-key streaming STT endpoint
+│   │   ├── api/tts/           # Gemini Kore voice generation
+│   │   └── api/bills/         # Bill state persistence & commands
+│   ├── components/            # UI components (MicButton, BillView, QR, ThermalPrint)
+│   ├── config/                # Environment configuration & multi-key rotation
+│   ├── db/                    # Drizzle schema, PGlite client, and kirana seed data
+│   ├── engine/                # Pure deterministic billing & inventory matching logic
+│   ├── i18n/                  # Hindi, Bengali, and English shop vocabularies
+│   ├── router/                # LLM intent parsing & Groq fallbacks
+│   └── voice/                 # VAD, chime sounds, audio codecs, and readback logic
+└── tests/                     # 77 unit & integration tests
+```
+
+---
+
+## 🔒 Configuration & Environment Variables
+
+For custom API keys or private deployments, create a `.env` file (copied from `.env.example`):
+
+```bash
+# Gemini API Key (STT, Intent Parsing, Kore Voice)
+GEMINI_API_KEY=your_gemini_key_here
+GEMINI_API_KEY_2=optional_second_key_for_rate_limits
+GEMINI_API_KEY_3=optional_third_key_for_rate_limits
+
+# Optional Cloud STT / LLM Fallback (Groq)
+GROQ_API_KEY=optional_groq_key_here
+
+# Provider Toggles (Defaults to gemini)
+LLM_PROVIDER=gemini
+STT_PROVIDER=gemini
+TTS_PROVIDER=gemini
+
+# Database (Leave blank to use embedded PGlite automatically)
+DATABASE_URL=
+```
+
+---
+
+## 📜 License
+
+MIT License — Built for the **Scaler × Wispr Flow "India Runs on Voice" Hackathon**.

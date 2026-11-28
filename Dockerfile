@@ -40,6 +40,15 @@ ENV HOSTNAME="0.0.0.0"
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV PGLITE_DIR=/app/.pglite
 
+# Environment configuration (can be provided via .env or docker run -e)
+ENV GEMINI_MODEL=gemini-3.5-flash-lite
+ENV GEMINI_STT_MODEL=gemini-3.5-transcribe
+ENV GEMINI_TTS_MODEL=gemini-3.8-flash-lite-tts
+ENV LLM_PROVIDER=gemini
+ENV STT_PROVIDER=gemini
+ENV TTS_PROVIDER=gemini
+ENV DEMO_MODE=true
+
 # Copy production runtime assets (pruned node_modules without devDependencies)
 COPY --from=builder /app/package.json ./package.json
 COPY --from=builder /app/node_modules ./node_modules

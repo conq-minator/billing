@@ -17,6 +17,13 @@ services:
       - PORT=3000
       - HOSTNAME=0.0.0.0
       - PGLITE_DIR=/app/.pglite
+      - GEMINI_MODEL=gemini-3.5-flash-lite
+      - GEMINI_STT_MODEL=gemini-3.5-transcribe
+      - GEMINI_TTS_MODEL=gemini-3.8-flash-lite-tts
+      - LLM_PROVIDER=gemini
+      - STT_PROVIDER=gemini
+      - TTS_PROVIDER=gemini
+      - DEMO_MODE=true
     volumes:
       # Persistent local embedded database
       - quote-data:/app/.pglite
