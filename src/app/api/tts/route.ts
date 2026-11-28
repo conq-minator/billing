@@ -4,8 +4,28 @@ import { getEnv } from "@/config/env";
 
 const TtsSchema = z.object({
   text: z.string().min(1).max(400),
-  lang: z.enum(["hi", "bn", "en"]).default("hi"),
+  lang: z.enum(["hi", "bn", "en"]).default("en"),
 });
+
+function wrapPcm16AsWav(pcm: Buffer, sampleRate = 24000, channels = 1): Buffer {
+  const header = Buffer.alloc(44);
+  const byteRate = sampleRate * channels * 2;
+  const blockAlign = channels * 2;
+  header.write("RIFF", 0);
+  header.writeUInt32LE(36 + pcm.length, 4);
+  header.write("WAVE", 8);
+  header.write("fmt ", 12);
+  header.writeUInt32LE(16, 16); // PCM chunk size
+  header.writeUInt16LE(1, 20); // PCM format
+  header.writeUInt16LE(channels, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(byteRate, 28);
+  header.writeUInt16LE(blockAlign, 32);
+  header.writeUInt16LE(16, 34); // bits per sample
+  header.write("data", 36);
+  header.writeUInt32LE(pcm.length, 40);
+  return Buffer.concat([header, pcm]);
+}
 
 export async function POST(req: Request) {
   const env = getEnv();
@@ -17,10 +37,12 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Invalid TTS payload" }, { status: 400 });
     }
 
-    if (env.effectiveTtsProvider === "gemini" && env.GEMINI_API_KEY) {
+    if (env.GEMINI_API_KEY) {
       const candidateModels = [
         env.GEMINI_TTS_MODEL,
         "gemini-3.8-flash-tts",
+        "gemini-3.8-flash-lite-tts",
+        "gemini-3.1-flash-tts-preview",
         "gemini-2.5-flash-preview-tts",
       ].filter(Boolean);
       const uniqueModels = [...new Set(candidateModels)];
@@ -64,11 +86,23 @@ export async function POST(req: Request) {
             continue;
           }
 
-          const buf = Buffer.from(inline.data, "base64");
-          return new NextResponse(buf, {
+          let buf: Buffer = Buffer.from(inline.data, "base64");
+          let contentType = inline.mimeType || "audio/wav";
+
+          // Convert raw linear PCM (audio/l16) to browser-playable WAV
+          if (/l16|pcm/i.test(contentType)) {
+            const rateMatch = contentType.match(/rate=(\d+)/i);
+            const chMatch = contentType.match(/channels=(\d+)/i);
+            const sampleRate = rateMatch ? Number(rateMatch[1]) : 24000;
+            const channels = chMatch ? Number(chMatch[1]) : 1;
+            buf = wrapPcm16AsWav(buf, sampleRate, channels);
+            contentType = "audio/wav";
+          }
+
+          return new NextResponse(new Uint8Array(buf), {
             status: 200,
             headers: {
-              "Content-Type": inline.mimeType || "audio/wav",
+              "Content-Type": contentType,
               "Cache-Control": "public, max-age=86400",
             },
           });
@@ -77,7 +111,10 @@ export async function POST(req: Request) {
         }
       }
 
-      return NextResponse.json({ error: "Gemini TTS error across candidate models" }, { status: 502 });
+      return NextResponse.json(
+        { error: "Gemini TTS error across candidate models" },
+        { status: 502 }
+      );
     }
 
     return NextResponse.json(

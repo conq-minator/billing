@@ -32,10 +32,17 @@ export async function processUtterance(
     transcript: string;
     lang: Lang;
     clientSeq?: number;
+    recentContext?: string;
   }
-): Promise<EngineResult & { route: string; latencyMs: Record<string, number> }> {
+): Promise<
+  EngineResult & {
+    route: string;
+    intentName?: string;
+    latencyMs: Record<string, number>;
+  }
+> {
   const t0 = Date.now();
-  const { billId, transcript, lang, clientSeq } = params;
+  const { billId, transcript, lang, clientSeq, recentContext } = params;
 
   const ctx = await loadEngineContext(db, billId, lang);
   if (!ctx) {
@@ -60,6 +67,7 @@ export async function processUtterance(
     bill: ctx.bill,
     pendingQuestion: queue[0] ?? null,
     customerNames: ctx.customers.map((c) => c.name),
+    recentContext,
   });
   const routeMs = Date.now() - tRoute;
 
@@ -288,7 +296,12 @@ export async function processUtterance(
       latencyMs,
     });
 
-    return { ...engineRes, route: routed.route, latencyMs };
+    return {
+      ...engineRes,
+      route: routed.route,
+      intentName: routed.intent.intent,
+      latencyMs,
+    };
   });
 
   return result;

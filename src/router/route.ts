@@ -15,6 +15,7 @@ export async function routeUtterance(params: {
   bill: Bill;
   pendingQuestion?: Question | null;
   customerNames: string[];
+  recentContext?: string;
 }): Promise<RouteResult> {
   const start = Date.now();
 

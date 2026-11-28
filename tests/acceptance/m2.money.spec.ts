@@ -5,6 +5,7 @@ test.describe("M2 Money Acceptance Tests (AT-07, AT-08, AT-09, AT-12, AT-16)", (
     await request.post("/api/demo/reset", { data: { profile: "fresh" } });
     await page.goto("/");
     await page.waitForFunction(() => typeof window.__injectTranscript === "function");
+    await page.getByTestId("lang-select").selectOption("hi");
   });
 
   test("AT-07 & AT-08: Ambiguous discount asks, learns on trained profile, and handles correction", async ({
@@ -28,6 +29,7 @@ test.describe("M2 Money Acceptance Tests (AT-07, AT-08, AT-09, AT-12, AT-16)", (
     await request.post("/api/demo/reset", { data: { profile: "trained" } });
     await page.reload();
     await page.waitForFunction(() => typeof window.__injectTranscript === "function");
+    await page.getByTestId("lang-select").selectOption("hi");
 
     await page.evaluate(() =>
       window.__injectTranscript!("Chawal 2 kilo, dal 1 kilo")

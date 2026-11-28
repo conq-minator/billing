@@ -9,9 +9,10 @@ const UpdateSettingsSchema = z.object({
   name: z.string().min(1).optional(),
   address: z.string().optional(),
   phone: z.string().optional(),
-  upiVpa: z.string().min(3).optional(),
-  languagePrimary: z.enum(["hi", "bn"]).optional(),
-  languageSecondary: z.enum(["hi", "bn"]).optional(),
+  upiVpa: z.string().optional(),
+  gstin: z.string().nullable().optional(),
+  languagePrimary: z.enum(["en", "hi", "bn"]).optional(),
+  languageSecondary: z.enum(["en", "hi", "bn"]).optional(),
 });
 
 export async function GET() {
@@ -42,10 +43,17 @@ export async function PUT(req: Request) {
     if (!parsed.success) {
       return NextResponse.json({ error: "Invalid settings" }, { status: 400 });
     }
+    const updateData = {
+      ...parsed.data,
+      gstin:
+        parsed.data.gstin !== undefined
+          ? parsed.data.gstin?.trim() || null
+          : undefined,
+    };
     const db = getDb();
     const [updated] = await db
       .update(shop)
-      .set(parsed.data)
+      .set(updateData)
       .where(eq(shop.id, DEMO_SHOP_ID))
       .returning();
     return NextResponse.json({ shop: updated });

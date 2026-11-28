@@ -205,7 +205,7 @@ export function LineEditSheet({
               </button>
               <button
                 type="submit"
-                data-testid="edit-save-button"
+                data-testid="edit-save-btn"
                 className="flex-1 rounded-xl bg-orange-600 py-3 text-sm font-semibold text-white shadow-md hover:bg-orange-700"
               >
                 {dict.counter.save}

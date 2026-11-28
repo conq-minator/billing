@@ -10,6 +10,7 @@ const UtteranceReqSchema = z.object({
   transcript: z.string().min(1),
   lang: z.enum(["hi", "bn", "en"]).default("hi"),
   clientSeq: z.number().int().nonnegative().optional(),
+  recentContext: z.string().optional(),
 });
 
 export async function POST(req: Request) {

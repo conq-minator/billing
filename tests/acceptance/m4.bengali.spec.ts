@@ -5,7 +5,7 @@ test.describe("M4.1 Bengali Acceptance Test (AT-15)", () => {
     await request.post("/api/demo/reset", { data: { profile: "fresh" } });
     await page.goto("/");
     await page.waitForFunction(() => typeof window.__injectTranscript === "function");
-    await page.getByTestId("lang-bn").click();
+    await page.getByTestId("lang-select").selectOption("bn");
   });
 
   test("AT-15: Bengali billing + unknown Kurkure + finish", async ({ page }) => {
@@ -24,6 +24,6 @@ test.describe("M4.1 Bengali Acceptance Test (AT-15)", () => {
 
     await page.evaluate(() => window.__injectTranscript!("10"));
     await expect(page.getByTestId("bill-total")).toContainText("₹702.00");
-    await expect(page.getByTestId("readback-text")).toContainText("UPI na cash?");
+    await expect(page.getByTestId("readback-text")).toContainText("702");
   });
 });

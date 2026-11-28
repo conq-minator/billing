@@ -8,8 +8,9 @@ Rules:
 1. Items: Extract each spoken item with name (in Latin script), qty (positive number, default 1 if omitted), unit (kg, g, l, ml, pkt, pc, dozen, box, bottle, bag, m, unit, or null if omitted), price (in rupees, or null if not spoken), and price_basis ("per_unit" for "52 rupaye kilo" / "kilo ka 52", "line_total" for "5 kilo 250 ka", or null).
 2. Hindi number words: ek=1, do=2, teen=3, chaar=4, paanch=5, chhe=6, saat=7, aath=8, nau=9, das=10, aadha=0.5, paav=0.25, sawa=1.25 (sawa N = N+0.25), dedh=1.5, dhai=2.5, saadhe N=N+0.5, paune N=N-0.25, sau=100, do sau=200, dhai sau=250.
 3. Bengali number words: ek=1, dui=2, tin=3, char=4, panch=5, chhoy=6, saat=7, aat=8, noy=9, dosh=10, adh=0.5, poa=0.25, soa N=N+0.25, der=1.5, aarai=2.5, saare N=N+0.5, poune N=N-0.25, sho=100, dui sho=200, aarai sho=250.
-4. Edits:
+4. Edits & Split Utterances:
    - "Dal 2 kilo kar do" -> EDIT_LINE, target_line={ref:"name", name:"dal"}, changes={qty:2, unit:"kg"}
+   - If 'recentTranscript' mentions an item that was just added (visible in 'billLines' / 'lastLineId') and 'transcript' only gives a follow-up quantity, unit, or price (e.g. "5 litre 100 rupees"), treat it as EDIT_LINE with target_line={ref:"last", name:null} updating that item!
    - "Chawal hata do" / "Maggi cancel" -> REMOVE_LINE, target_line={ref:"name", name:"chawal"}
    - "Nahi nahi, ek hi" -> EDIT_LINE, target_line={ref:"last", name:null}, changes={qty:1}
    - "Atta ka rate 260 kar do" -> SET_PRICE, target_line={ref:"name", name:"atta"}, changes={price:260}
@@ -55,6 +56,7 @@ export function buildRequestContext(params: {
   bill: Bill;
   pendingQuestion?: Question | null;
   customerNames: string[];
+  recentContext?: string;
 }): string {
   const lines = params.bill.lines.map(
     (l) => `${l.lineNo}. ${l.nameSnapshot} (${l.qty} ${l.unit})`
@@ -65,6 +67,7 @@ export function buildRequestContext(params: {
     lastLineId: params.bill.sessionState.lastLineId ?? null,
     pendingQuestion: params.pendingQuestion ?? null,
     knownCustomers: params.customerNames.slice(0, 50),
+    recentTranscript: params.recentContext || undefined,
     transcript: params.transcript,
   });
 }

@@ -1,16 +1,45 @@
 "use client";
 
-import { Mic, MicOff, Sparkles, Wand2 } from "lucide-react";
+import { Mic, MicOff, Sparkles, Volume2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getDict } from "@/i18n";
 import { useBillStore } from "@/store/bill";
 import { ReplaySttAdapter } from "@/voice/adapters/replay";
 import { RecorderSttAdapter } from "@/voice/adapters/recorder";
 import type { SttAdapter } from "@/voice/adapters/types";
-import { WebSpeechSttAdapter } from "@/voice/adapters/webspeech";
-import { prewarmTts, speakReadback } from "@/voice/tts";
+import { playActivationChime, playDoneChime } from "@/voice/chime";
+import { isTtsSpeaking, prewarmTts, speakReadback } from "@/voice/tts";
 
 export type MicMode = "auto" | "tap" | "hold";
+type AutoPhase = "off" | "standby" | "awake";
+
+const WAKE_WORD_RE =
+  /\b(?:hey\s+|ok\s+|boli\s+)?(quote|coat|kote|koat|kyote|start)\b/i;
+
+function stripWakePrefix(text: string): string {
+  return text
+    .replace(
+      /^.*?\b(?:hey\s+|ok\s+|boli\s+)?(?:quote|coat|kote|koat|kyote|start)\b[,.:!\s-]*/i,
+      ""
+    )
+    .trim();
+}
+
+function getSupportedMimeType(): string {
+  if (typeof MediaRecorder === "undefined" || !MediaRecorder.isTypeSupported) {
+    return "";
+  }
+  if (MediaRecorder.isTypeSupported("audio/webm;codecs=opus")) {
+    return "audio/webm;codecs=opus";
+  }
+  if (MediaRecorder.isTypeSupported("audio/webm")) {
+    return "audio/webm";
+  }
+  if (MediaRecorder.isTypeSupported("audio/ogg;codecs=opus")) {
+    return "audio/ogg;codecs=opus";
+  }
+  return "";
+}
 
 export function MicButton({
   sttProvider: defaultSttProvider,
@@ -29,28 +58,29 @@ export function MicButton({
   } = useBillStore();
   const dict = getDict(lang);
 
-  const [activeProvider, setActiveProvider] = useState<
-    "gemini" | "groq" | "webspeech" | "replay"
-  >(defaultSttProvider);
-  const [micMode, setMicMode] = useState<MicMode>("auto");
-  const [webSpeechSupported, setWebSpeechSupported] = useState(false);
+  const [micMode, setMicMode] = useState<MicMode>("tap");
+  const [autoPhase, setAutoPhase] = useState<AutoPhase>("off");
 
+  // Shared refs for single-shot Tap / Hold mode
   const adapterRef = useRef<SttAdapter | null>(null);
   const pointerDownTimeRef = useRef<number>(0);
   const isHoldingRef = useRef<boolean>(false);
   const wasListeningOnDownRef = useRef<boolean>(false);
-  const autoSilenceTimerRef = useRef<NodeJS.Timeout | null>(null);
-  const autoModeActiveRef = useRef<boolean>(false);
-  const lastSpokenTextRef = useRef<string>("");
+
+  // Refs for Auto Mode (5s MediaRecorder + VAD + Wake Word "Quote")
+  const autoRunningRef = useRef<boolean>(false);
+  const autoAwakeRef = useRef<boolean>(false);
+  const autoStreamRef = useRef<MediaStream | null>(null);
+  const autoAudioCtxRef = useRef<AudioContext | null>(null);
+  const autoRecorderRef = useRef<MediaRecorder | null>(null);
+  const autoTickTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const pendingFragmentRef = useRef<string>("");
+  const rollingTranscriptRef = useRef<string>("");
+  const langRef = useRef(lang);
 
   useEffect(() => {
-    setActiveProvider(defaultSttProvider);
-  }, [defaultSttProvider]);
-
-  useEffect(() => {
-    const ws = new WebSpeechSttAdapter();
-    setWebSpeechSupported(ws.isSupported());
-  }, []);
+    langRef.current = lang;
+  }, [lang]);
 
   useEffect(() => {
     setOnReadback((text, rLang) => {
@@ -60,120 +90,340 @@ export function MicButton({
     return () => setOnReadback(undefined);
   }, [setOnReadback, ttsProvider]);
 
-  const clearSilenceTimer = () => {
-    if (autoSilenceTimerRef.current) {
-      clearTimeout(autoSilenceTimerRef.current);
-      autoSilenceTimerRef.current = null;
+  const stopAutoMode = useCallback(() => {
+    autoRunningRef.current = false;
+    autoAwakeRef.current = false;
+    setAutoPhase("off");
+    pendingFragmentRef.current = "";
+    rollingTranscriptRef.current = "";
+    setPartialTranscript("");
+
+    if (autoTickTimerRef.current) {
+      clearInterval(autoTickTimerRef.current);
+      autoTickTimerRef.current = null;
     }
+    if (
+      autoRecorderRef.current &&
+      autoRecorderRef.current.state !== "inactive"
+    ) {
+      try {
+        autoRecorderRef.current.stop();
+      } catch {
+        // Ignore stop errors
+      }
+    }
+    autoRecorderRef.current = null;
+
+    if (autoStreamRef.current) {
+      for (const track of autoStreamRef.current.getTracks()) {
+        track.stop();
+      }
+      autoStreamRef.current = null;
+    }
+    if (autoAudioCtxRef.current) {
+      void autoAudioCtxRef.current.close().catch(() => {});
+      autoAudioCtxRef.current = null;
+    }
+    setMicState("idle");
+  }, [setMicState, setPartialTranscript]);
+
+  // Ensure mic resources clean up on unmount
+  useEffect(() => {
+    return () => {
+      if (autoRunningRef.current) {
+        stopAutoMode();
+      }
+    };
+  }, [stopAutoMode]);
+
+  const processAutoChunkBlob = useCallback(
+    async (blob: Blob) => {
+      if (!autoRunningRef.current || blob.size < 400) return;
+
+      const form = new FormData();
+      form.append("file", blob, "chunk.webm");
+      form.append("lang", langRef.current);
+
+      let transcript = "";
+      try {
+        const res = await fetch("/api/stt/session", {
+          method: "POST",
+          body: form,
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as { transcript?: string };
+        transcript = (data.transcript ?? "").trim();
+      } catch {
+        return;
+      }
+
+      // Filter trivial punctuation or non-speech artifacts
+      if (!transcript || /^[.,!?\s-]+$/.test(transcript)) return;
+      if (!autoRunningRef.current) return;
+
+      // 1. Standby phase: wait for wake word "Quote"
+      if (!autoAwakeRef.current) {
+        if (WAKE_WORD_RE.test(transcript)) {
+          playActivationChime();
+          autoAwakeRef.current = true;
+          setAutoPhase("awake");
+          rollingTranscriptRef.current = "";
+          pendingFragmentRef.current = "";
+
+          const remainder = stripWakePrefix(transcript);
+          if (!remainder) {
+            setPartialTranscript('Wake word "Quote" heard — listening...');
+            return;
+          }
+          transcript = remainder;
+        } else {
+          return;
+        }
+      }
+
+      // 2. Awake phase: keep live transcript alive and stitch incomplete 5s segments
+      rollingTranscriptRef.current = [rollingTranscriptRef.current, transcript]
+        .filter(Boolean)
+        .join(" ")
+        .trim();
+      setPartialTranscript(rollingTranscriptRef.current);
+
+      const combined = [pendingFragmentRef.current, transcript]
+        .filter(Boolean)
+        .join(" ")
+        .trim();
+
+      const linesBefore = useBillStore.getState().bill?.lines.length ?? 0;
+      const hadActiveBill = linesBefore > 0;
+      const billIdBefore = useBillStore.getState().bill?.id;
+
+      const accepted = await submitTranscript(
+        combined,
+        rollingTranscriptRef.current
+      );
+
+      if (!autoRunningRef.current) return;
+
+      const stateAfter = useBillStore.getState();
+      const billRotated =
+        hadActiveBill &&
+        stateAfter.bill?.id !== billIdBefore &&
+        (stateAfter.bill?.lines.length ?? 0) === 0;
+
+      if (billRotated) {
+        // Bill completed & rotated to a fresh bill -> return cleanly to standby for next customer
+        playDoneChime();
+        pendingFragmentRef.current = "";
+        rollingTranscriptRef.current = "";
+        autoAwakeRef.current = false;
+        setAutoPhase("standby");
+        setMicState("listening");
+        return;
+      }
+
+      if (accepted) {
+        pendingFragmentRef.current = "";
+      } else {
+        // Incomplete split phrase across 5s boundary -> retain tail for next 5s chunk
+        pendingFragmentRef.current = combined.slice(-140);
+      }
+
+      if (autoRunningRef.current) {
+        setMicState("listening");
+      }
+    },
+    [setMicState, setPartialTranscript, submitTranscript]
+  );
+
+  const startAutoMode = useCallback(async () => {
+    if (autoRunningRef.current) return;
+
+    if (
+      typeof navigator === "undefined" ||
+      !navigator.mediaDevices?.getUserMedia ||
+      typeof MediaRecorder === "undefined"
+    ) {
+      useBillStore.setState({
+        toast:
+          "Audio capture requires localhost or HTTPS in this browser. You can also type below.",
+      });
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+      autoStreamRef.current = stream;
+      autoRunningRef.current = true;
+      autoAwakeRef.current = false;
+      pendingFragmentRef.current = "";
+      rollingTranscriptRef.current = "";
+      setAutoPhase("standby");
+      setMicState("listening");
+
+      // Web Audio RMS amplitude monitor (VAD) so silent 5s windows aren't sent
+      let analyser: AnalyserNode | null = null;
+      let sampleBuf: Float32Array<ArrayBuffer> | null = null;
+      try {
+        const Ctor =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext?: typeof AudioContext })
+            .webkitAudioContext;
+        if (Ctor) {
+          const ctx = new Ctor();
+          autoAudioCtxRef.current = ctx;
+          const src = ctx.createMediaStreamSource(stream);
+          analyser = ctx.createAnalyser();
+          analyser.fftSize = 1024;
+          src.connect(analyser);
+          sampleBuf = new Float32Array(analyser.fftSize);
+        }
+      } catch {
+        // Proceed without RMS VAD if AudioContext creation fails
+      }
+
+      const mimeType = getSupportedMimeType();
+      let hadSpeech = true; // default true if analyser unavailable
+      let chunkStartedAt = Date.now();
+      let lastSpeechAt = Date.now();
+      let chunkStopping = false;
+
+      const spawnChunkRecorder = () => {
+        if (!autoRunningRef.current || !autoStreamRef.current) return;
+
+        const chunks: BlobPart[] = [];
+        const recorder = mimeType
+          ? new MediaRecorder(autoStreamRef.current, { mimeType })
+          : new MediaRecorder(autoStreamRef.current);
+
+        const wasSpeechCaptured = () => hadSpeech;
+
+        recorder.ondataavailable = (e) => {
+          if (e.data.size > 0) chunks.push(e.data);
+        };
+
+        recorder.onstop = () => {
+          const capturedSpeech = wasSpeechCaptured();
+          const actualMime = recorder.mimeType || "audio/webm";
+          const blob = new Blob(chunks, { type: actualMime });
+
+          if (autoRunningRef.current) {
+            chunkStopping = false;
+            spawnChunkRecorder();
+          }
+
+          if (capturedSpeech && blob.size > 400) {
+            void processAutoChunkBlob(blob);
+          }
+        };
+
+        hadSpeech = analyser === null;
+        chunkStartedAt = Date.now();
+        lastSpeechAt = Date.now();
+        autoRecorderRef.current = recorder;
+        recorder.start(250);
+      };
+
+      spawnChunkRecorder();
+
+      autoTickTimerRef.current = setInterval(() => {
+        if (!autoRunningRef.current || chunkStopping) return;
+
+        const now = Date.now();
+        if (analyser && sampleBuf && !isTtsSpeaking()) {
+          analyser.getFloatTimeDomainData(sampleBuf);
+          let sumSq = 0;
+          for (let i = 0; i < sampleBuf.length; i++) {
+            sumSq += sampleBuf[i] * sampleBuf[i];
+          }
+          const rms = Math.sqrt(sumSq / sampleBuf.length);
+          if (rms > 0.015) {
+            hadSpeech = true;
+            lastSpeechAt = now;
+          }
+        }
+
+        const elapsed = now - chunkStartedAt;
+        const silenceGap = now - lastSpeechAt;
+
+        // Flush cleanly:
+        // 1) If user spoke >= 1.8s and paused naturally for 1.2s
+        const naturalPauseFlush = hadSpeech && elapsed >= 1800 && silenceGap >= 1200;
+        // 2) At 5s interval: flush immediately if silent or small breath pause, or wait up to 6.2s so mid-word doesn't split
+        const intervalFlush =
+          elapsed >= 5000 &&
+          (!hadSpeech || silenceGap >= 300 || elapsed >= 6200);
+
+        if (naturalPauseFlush || intervalFlush) {
+          chunkStopping = true;
+          if (
+            autoRecorderRef.current &&
+            autoRecorderRef.current.state !== "inactive"
+          ) {
+            try {
+              autoRecorderRef.current.stop();
+            } catch {
+              chunkStopping = false;
+            }
+          }
+        }
+      }, 120);
+    } catch (err) {
+      stopAutoMode();
+      const msg = err instanceof Error ? err.message : "Microphone access failed";
+      useBillStore.setState({
+        toast:
+          msg.includes("Permission") || msg.includes("NotAllowed")
+            ? "Microphone permission denied. Please allow mic access in your browser."
+            : `Auto Mic error: ${msg}`,
+      });
+    }
+  }, [processAutoChunkBlob, setMicState, stopAutoMode]);
+
+  const activateAutoNow = () => {
+    if (!autoRunningRef.current) return;
+    playActivationChime();
+    autoAwakeRef.current = true;
+    setAutoPhase("awake");
+    setPartialTranscript("Listening — speak items now...");
   };
 
-  function getAdapter(provider: "gemini" | "groq" | "webspeech" | "replay"): SttAdapter {
-    // If Web Speech is available and user wants auto or webspeech, prefer WebSpeech for zero-latency live streaming
-    if (provider === "webspeech" || (micMode === "auto" && webSpeechSupported)) {
-      const ws = new WebSpeechSttAdapter();
-      if (ws.isSupported()) return ws;
+  function getSingleShotAdapter(): SttAdapter {
+    // Always prefer MediaRecorder (Gemini / Groq) over Firefox WebSpeech so Firefox never shows local speech download prompts
+    if (defaultSttProvider === "replay") {
+      return new ReplaySttAdapter();
     }
-    if (provider === "gemini" || provider === "groq") {
-      const rec = new RecorderSttAdapter(provider);
-      if (rec.isSupported()) return rec;
-      const ws = new WebSpeechSttAdapter();
-      if (ws.isSupported()) return ws;
-    }
+    const provider = defaultSttProvider === "groq" ? "groq" : "gemini";
+    const rec = new RecorderSttAdapter(provider);
+    if (rec.isSupported()) return rec;
     return new ReplaySttAdapter();
   }
 
-  const stopListening = useCallback(async () => {
-    clearSilenceTimer();
-    if (micState !== "listening") return;
-    try {
-      await adapterRef.current?.stop();
-    } catch {
-      // Ignore stop errors
-    } finally {
-      setMicState("idle");
-    }
-  }, [micState, setMicState]);
-
-  const startListening = useCallback(async () => {
+  const startSingleShot = async () => {
     if (micState !== "idle") return;
-    clearSilenceTimer();
-    lastSpokenTextRef.current = "";
-
-    const adapter = getAdapter(activeProvider);
+    const adapter = getSingleShotAdapter();
     adapterRef.current = adapter;
     setMicState("listening");
 
     try {
       await adapter.start(lang, {
-        onPartial: (t) => {
-          lastSpokenTextRef.current = t;
-          setPartialTranscript(t);
-
-          // In Auto mode: Natural pause detection!
-          // When user pauses speaking for 1400ms, commit this completed item phrase
-          if (micMode === "auto" && t.trim().length > 2) {
-            clearSilenceTimer();
-            autoSilenceTimerRef.current = setTimeout(async () => {
-              const phraseToSubmit = lastSpokenTextRef.current.trim();
-              if (!phraseToSubmit) return;
-
-              lastSpokenTextRef.current = "";
-              setPartialTranscript("");
-
-              // Stop current recognition turn to commit
-              await adapterRef.current?.stop();
-              setMicState("processing");
-
-              try {
-                await submitTranscript(phraseToSubmit);
-              } finally {
-                // If auto mode is still on, automatically re-listen after 400ms
-                if (autoModeActiveRef.current) {
-                  setTimeout(() => {
-                    void startListening();
-                  }, 500);
-                } else {
-                  setMicState("idle");
-                }
-              }
-            }, 1400);
-          }
+        onPartial: (t) => setPartialTranscript(t),
+        onFinal: async (t) => {
+          setMicState("idle");
+          await submitTranscript(t);
         },
-
-        onFinal: async (finalText) => {
-          clearSilenceTimer();
-          setMicState("processing");
-          setPartialTranscript("");
-
-          try {
-            await submitTranscript(finalText);
-          } finally {
-            if (micMode === "auto" && autoModeActiveRef.current) {
-              setTimeout(() => {
-                void startListening();
-              }, 500);
-            } else {
-              setMicState("idle");
-            }
-          }
-        },
-
         onError: (err) => {
-          clearSilenceTimer();
           setMicState("idle");
           const msg = String(err || "");
-
-          if (micMode === "auto" && autoModeActiveRef.current) {
-            // In auto mode, if timeout occurred due to silence, quietly re-listen
-            if (msg.includes("empty_transcript") || msg.includes("no-speech")) {
-              setTimeout(() => {
-                if (autoModeActiveRef.current) void startListening();
-              }, 400);
-              return;
-            }
-          }
-
-          if (msg.includes("empty_transcript") || msg.includes("empty_recording")) {
+          if (
+            msg.includes("empty_transcript") ||
+            msg.includes("empty_recording")
+          ) {
             useBillStore.setState({
               toast:
                 lang === "bn"
@@ -187,12 +437,12 @@ export function MicButton({
           ) {
             useBillStore.setState({
               toast:
-                "Microphone permission denied. Click the lock/settings icon in your browser address bar to allow mic access.",
+                "Microphone permission denied. Click the lock/mic icon in your browser address bar to allow access.",
             });
           } else if (msg.includes("not supported") || msg.includes("insecure")) {
             useBillStore.setState({
               toast:
-                "Microphone requires HTTPS or localhost. If on mobile, open via localhost or use the text box below.",
+                "Audio recording requires HTTPS or localhost. You can also type items directly.",
             });
           } else {
             useBillStore.setState({ toast: `Voice error: ${msg}` });
@@ -200,55 +450,50 @@ export function MicButton({
         },
       });
     } catch (e) {
-      clearSilenceTimer();
       setMicState("idle");
       useBillStore.setState({
         toast: e instanceof Error ? e.message : "Failed to start microphone",
       });
     }
-  }, [micState, activeProvider, lang, micMode, setMicState, setPartialTranscript, submitTranscript]);
+  };
 
-  const toggleAutoMode = () => {
-    if (micMode === "auto") {
-      if (autoModeActiveRef.current) {
-        autoModeActiveRef.current = false;
-        void stopListening();
-      } else {
-        autoModeActiveRef.current = true;
-        void startListening();
-      }
+  const stopSingleShot = async () => {
+    if (micState !== "listening") return;
+    try {
+      await adapterRef.current?.stop();
+    } catch {
+      // Ignore stop errors
+    } finally {
+      setMicState("idle");
     }
+  };
+
+  const handleModeChange = (nextMode: MicMode) => {
+    if (autoRunningRef.current) {
+      stopAutoMode();
+    } else if (micState === "listening") {
+      void stopSingleShot();
+    }
+    setMicMode(nextMode);
   };
 
   const handlePointerDown = () => {
     pointerDownTimeRef.current = Date.now();
     wasListeningOnDownRef.current = micState === "listening";
 
-    if (micMode === "auto") {
-      return;
-    }
-
-    if (micMode === "tap") {
-      return;
-    }
-
-    // Hold mode
+    if (micMode !== "hold") return;
     if (micState === "idle") {
       isHoldingRef.current = true;
-      void startListening();
+      void startSingleShot();
     }
   };
 
   const handlePointerUp = () => {
-    if (micMode === "auto" || micMode === "tap") {
-      return;
-    }
-
-    // Hold mode release
+    if (micMode !== "hold") return;
     const duration = Date.now() - pointerDownTimeRef.current;
     if (duration > 350 && isHoldingRef.current && micState === "listening") {
       isHoldingRef.current = false;
-      void stopListening();
+      void stopSingleShot();
     } else {
       isHoldingRef.current = false;
     }
@@ -256,33 +501,46 @@ export function MicButton({
 
   const handleClick = () => {
     if (micMode === "auto") {
-      toggleAutoMode();
+      if (autoRunningRef.current) {
+        stopAutoMode();
+      } else {
+        void startAutoMode();
+      }
       return;
     }
 
     if (micMode === "tap") {
       if (micState === "listening") {
-        void stopListening();
+        void stopSingleShot();
       } else if (micState === "idle") {
-        void startListening();
+        void startSingleShot();
       }
       return;
     }
 
-    // Hold mode tap
+    // Hold mode quick tap fallback
     if (wasListeningOnDownRef.current && micState === "listening") {
-      void stopListening();
+      void stopSingleShot();
     }
   };
 
-  const isAutoListening = micMode === "auto" && autoModeActiveRef.current && micState === "listening";
+  const isAutoAwake = micMode === "auto" && autoPhase === "awake";
+  const isAutoStandby = micMode === "auto" && autoPhase === "standby";
 
   return (
-    <div className="flex flex-col items-center gap-2 pt-1">
+    <div className="flex flex-col items-center gap-2.5 pt-1">
       {/* Mic Trigger */}
       <div className="relative">
-        {(micState === "listening" || isAutoListening) && (
-          <span className="absolute -inset-3.5 rounded-full bg-red-400 opacity-40 animate-ping" />
+        {(micState === "listening" || isAutoAwake) && (
+          <span
+            className={`absolute -inset-3.5 rounded-full opacity-40 animate-ping ${
+              isAutoAwake
+                ? "bg-emerald-400"
+                : isAutoStandby
+                  ? "bg-sky-400"
+                  : "bg-red-400"
+            }`}
+          />
         )}
 
         <button
@@ -292,17 +550,19 @@ export function MicButton({
           onClick={handleClick}
           data-testid="mic-button"
           className={`relative flex h-24 w-24 items-center justify-center rounded-full shadow-xl transition-all duration-200 select-none active:scale-95 ${
-            isAutoListening
+            isAutoAwake
               ? "bg-emerald-600 text-white ring-4 ring-emerald-300 shadow-emerald-500/30 animate-pulse"
-              : micState === "listening"
-                ? "bg-red-600 text-white ring-4 ring-red-300 shadow-red-500/30 animate-pulse"
-                : micState === "processing"
-                  ? "bg-amber-500 text-white animate-spin"
-                  : "bg-orange-600 text-white hover:bg-orange-700 shadow-orange-500/20"
+              : isAutoStandby
+                ? "bg-sky-600 text-white ring-4 ring-sky-200 shadow-sky-500/20"
+                : micState === "listening"
+                  ? "bg-red-600 text-white ring-4 ring-red-300 shadow-red-500/30 animate-pulse"
+                  : micState === "processing"
+                    ? "bg-amber-500 text-white"
+                    : "bg-orange-600 text-white hover:bg-orange-700 shadow-orange-500/20"
           }`}
           aria-label={dict.counter.holdToTalk}
         >
-          {micState === "listening" ? (
+          {micState === "listening" || isAutoAwake || isAutoStandby ? (
             <MicOff className="h-10 w-10" />
           ) : (
             <Mic className="h-10 w-10" />
@@ -310,112 +570,68 @@ export function MicButton({
         </button>
       </div>
 
-      {/* Status label */}
+      {/* Status & Quick Standby Override */}
       <div className="flex flex-col items-center gap-1.5 text-center">
         <span className="text-xs font-medium text-stone-700">
-          {isAutoListening ? (
+          {isAutoAwake ? (
             <span className="text-emerald-700 font-semibold flex items-center gap-1.5">
-              <span className="inline-block h-2.5 w-2.5 rounded-full bg-emerald-600 animate-ping" />
-              Auto Mode Active · Speak items naturally (Say &quot;Finish&quot; when done)
+              <span className="inline-block h-2 w-2 rounded-full bg-emerald-600 animate-ping" />
+              Active (5s rolling) · Speak items or say &quot;Finish&quot;
+            </span>
+          ) : isAutoStandby ? (
+            <span className="text-sky-700 font-semibold flex items-center gap-1.5">
+              <span className="inline-block h-2 w-2 rounded-full bg-sky-500 animate-pulse" />
+              Standby · Say &quot;Quote&quot; to start listening
             </span>
           ) : micState === "listening" ? (
             <span className="text-red-600 font-semibold flex items-center gap-1.5">
-              <span className="inline-block h-2.5 w-2.5 rounded-full bg-red-600 animate-ping" />
+              <span className="inline-block h-2 w-2 rounded-full bg-red-600 animate-ping" />
               Listening... Speak items (Tap again to finish)
             </span>
           ) : micState === "processing" ? (
             <span className="text-amber-600 font-semibold">
-              Processing items with Gemini...
+              Processing speech with Gemini...
             </span>
           ) : (
             <span className="text-stone-600">
               {micMode === "auto"
-                ? "Tap mic to start Continuous Auto Mode"
+                ? 'Tap mic to turn on Auto Mode (Wake word: "Quote")'
                 : micMode === "tap"
-                  ? "Tap mic to start speaking"
-                  : "Hold mic while speaking"}
+                  ? "Tap mic to speak, tap again when done"
+                  : "Hold mic while speaking, release when done"}
             </span>
           )}
         </span>
 
-        {/* 3-Mode Selector & Engine Toggle */}
+        {isAutoStandby && (
+          <button
+            type="button"
+            onClick={activateAutoNow}
+            className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100 transition"
+          >
+            <Volume2 className="h-3 w-3" />
+            <span>Activate Now without &quot;Quote&quot;</span>
+          </button>
+        )}
+
+        {/* Dropdown Mode Selector & Gemini Voice Badge */}
         <div className="flex flex-wrap items-center justify-center gap-2 pt-0.5">
-          {/* Mode Dropdown / Segmented control */}
-          <div className="inline-flex items-center rounded-xl border border-stone-200 bg-white p-0.5 shadow-2xs">
-            <button
-              type="button"
-              onClick={() => {
-                if (autoModeActiveRef.current) {
-                  autoModeActiveRef.current = false;
-                  void stopListening();
-                }
-                setMicMode("auto");
-              }}
-              className={`flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
-                micMode === "auto"
-                  ? "bg-emerald-600 text-white shadow-xs"
-                  : "text-stone-600 hover:text-stone-900"
-              }`}
-            >
-              <Wand2 className="h-3 w-3" />
-              <span>Auto (Continuous)</span>
-            </button>
+          <select
+            aria-label="Voice input mode"
+            data-testid="mic-mode-select"
+            value={micMode}
+            onChange={(e) => handleModeChange(e.target.value as MicMode)}
+            className="min-h-[34px] rounded-xl border border-stone-200 bg-white px-2.5 text-xs font-semibold text-stone-800 shadow-2xs focus:border-orange-500 focus:outline-none"
+          >
+            <option value="tap">Tap to Speak</option>
+            <option value="hold">Hold to Talk</option>
+            <option value="auto">Auto (Wake: &quot;Quote&quot; · 5s)</option>
+          </select>
 
-            <button
-              type="button"
-              onClick={() => {
-                if (autoModeActiveRef.current) {
-                  autoModeActiveRef.current = false;
-                  void stopListening();
-                }
-                setMicMode("tap");
-              }}
-              className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
-                micMode === "tap"
-                  ? "bg-orange-600 text-white shadow-xs"
-                  : "text-stone-600 hover:text-stone-900"
-              }`}
-            >
-              <span>Tap to Speak</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                if (autoModeActiveRef.current) {
-                  autoModeActiveRef.current = false;
-                  void stopListening();
-                }
-                setMicMode("hold");
-              }}
-              className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
-                micMode === "hold"
-                  ? "bg-stone-900 text-white shadow-xs"
-                  : "text-stone-600 hover:text-stone-900"
-              }`}
-            >
-              <span>Hold to Talk</span>
-            </button>
-          </div>
-
-          {/* Engine Toggle */}
-          {webSpeechSupported && (
-            <button
-              type="button"
-              onClick={() =>
-                setActiveProvider((p) =>
-                  p === "gemini" ? "webspeech" : "gemini"
-                )
-              }
-              title="Switch STT engine"
-              className="inline-flex items-center gap-1 rounded-xl border border-stone-200 bg-white px-2.5 py-1 text-xs font-medium text-stone-600 hover:bg-stone-50 transition shadow-2xs"
-            >
-              <Sparkles className="h-3 w-3 text-orange-500" />
-              <span>
-                {activeProvider === "gemini" ? "Gemini AI" : "Live Web Speech"}
-              </span>
-            </button>
-          )}
+          <span className="inline-flex items-center gap-1 rounded-xl border border-stone-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-stone-600 shadow-2xs">
+            <Sparkles className="h-3 w-3 text-orange-500" />
+            <span>Gemini STT · Kore Voice</span>
+          </span>
         </div>
       </div>
     </div>

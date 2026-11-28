@@ -1,6 +1,5 @@
 import {
   Document,
-  Image,
   Page,
   renderToBuffer,
   StyleSheet,
@@ -66,10 +65,9 @@ const styles = StyleSheet.create({
 
 export function BillPdf({
   vm,
-  qrDataUrl,
 }: {
   vm: BillViewModel;
-  qrDataUrl: string;
+  qrDataUrl?: string;
 }) {
   return (
     <Document>
@@ -77,8 +75,11 @@ export function BillPdf({
         <View style={styles.header}>
           <Text style={styles.shopName}>{vm.shopName}</Text>
           <Text style={styles.sub}>
-            {vm.shopAddress} · {vm.shopPhone}
+            {[vm.shopAddress, vm.shopPhone].filter(Boolean).join(" · ")}
           </Text>
+          {vm.gstin ? (
+            <Text style={styles.sub}>GSTIN: {vm.gstin}</Text>
+          ) : null}
           <Text style={styles.sub}>{vm.title}</Text>
         </View>
 
@@ -133,16 +134,8 @@ export function BillPdf({
           </View>
         </View>
 
-        {qrDataUrl ? (
-          <View style={styles.qrBox}>
-            {/* eslint-disable-next-line jsx-a11y/alt-text */}
-            <Image src={qrDataUrl} style={styles.qrImg} />
-            <Text style={styles.sub}>Scan to pay via UPI</Text>
-          </View>
-        ) : null}
-
         <Text style={styles.footer}>
-          Thank you! Phir aaiye · Made with Boli-Quote
+          Thank you! Visit again · Made with Boli-Quote
         </Text>
       </Page>
     </Document>
@@ -153,5 +146,6 @@ export async function renderBillPdfBuffer(
   vm: BillViewModel,
   qrDataUrl: string
 ): Promise<Buffer> {
-  return renderToBuffer(<BillPdf vm={vm} qrDataUrl={qrDataUrl} />);
+  void qrDataUrl;
+  return renderToBuffer(<BillPdf vm={vm} />);
 }

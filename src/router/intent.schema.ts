@@ -76,7 +76,7 @@ export const IntentSchema = z.object({
     .default(null),
   changes: z
     .object({
-      name: z.string().nullish().default(null),
+      name: z.string().nullish(),
       qty: z.number().positive().nullish().default(null),
       unit: Unit.nullish().default(null),
       price: z.number().nonnegative().nullish().default(null),

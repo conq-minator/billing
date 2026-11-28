@@ -33,7 +33,7 @@ type BillState = {
   loading: boolean;
   onReadback?: (text: string, lang: Lang) => void;
 
-  init: () => Promise<void>;
+  init: (billId?: string) => Promise<void>;
   setLang: (lang: Lang) => void;
   setHandsFree: (v: boolean) => void;
   setMicState: (s: "idle" | "listening" | "processing") => void;
@@ -41,10 +41,10 @@ type BillState = {
   setOnReadback: (fn: ((text: string, lang: Lang) => void) | undefined) => void;
   clearToast: () => void;
   clearClarify: () => void;
-  submitTranscript: (text: string) => Promise<void>;
+  submitTranscript: (text: string, recentContext?: string) => Promise<boolean>;
   replayOfflineQueue: () => Promise<void>;
   sendCommand: (cmd: TapCommand) => Promise<void>;
-  newBill: () => Promise<void>;
+  newBill: (opts?: { keepFeedback?: boolean }) => Promise<void>;
 };
 
 export const useBillStore = create<BillState>((set, get) => ({
@@ -66,12 +66,24 @@ export const useBillStore = create<BillState>((set, get) => ({
   loading: true,
   onReadback: undefined,
 
-  init: async () => {
+  init: async (billId?: string) => {
     set({ loading: true });
     try {
-      const res = await fetch("/api/bills?mode=active", { cache: "no-store" });
-      if (!res.ok) throw new Error("Failed to load active bill");
-      const data = await res.json();
+      let data: { bill: Bill; shop: ShopInfo; todayTotal?: number } | null = null;
+      if (billId) {
+        const res = await fetch(`/api/bills/${encodeURIComponent(billId)}`, {
+          cache: "no-store",
+        });
+        if (res.ok) {
+          data = await res.json();
+        }
+      }
+      if (!data) {
+        const res = await fetch("/api/bills?mode=active", { cache: "no-store" });
+        if (!res.ok) throw new Error("Failed to load active bill");
+        data = await res.json();
+      }
+      if (!data) throw new Error("Failed to load bill");
       set({
         bill: data.bill,
         shop: data.shop,
@@ -92,12 +104,12 @@ export const useBillStore = create<BillState>((set, get) => ({
   clearToast: () => set({ toast: null }),
   clearClarify: () => set({ clarify: null }),
 
-  submitTranscript: async (text: string) => {
+  submitTranscript: async (text: string, recentContext?: string) => {
     const trimmed = text.trim();
-    if (!trimmed) return;
+    if (!trimmed) return false;
 
     const { bill, lang, clientSeq, onReadback } = get();
-    if (!bill) return;
+    if (!bill) return false;
 
     const nextSeq = clientSeq + 1;
     set({
@@ -117,10 +129,16 @@ export const useBillStore = create<BillState>((set, get) => ({
           transcript: trimmed,
           lang,
           clientSeq: nextSeq,
+          recentContext,
         }),
       });
       if (!res.ok) throw new Error("Utterance failed");
       const data = await res.json();
+
+      const isFinished =
+        data.intentName === "FINISH_BILL" &&
+        !data.question &&
+        (data.bill?.lines?.length ?? 0) > 0;
 
       set({
         bill: data.bill,
@@ -129,7 +147,9 @@ export const useBillStore = create<BillState>((set, get) => ({
         clarify: data.clarify ?? null,
         queryResult: data.queryResult ?? null,
         readbackText: data.readback?.text ?? null,
-        toast: data.toast ?? null,
+        toast: isFinished
+          ? `Bill #${String(data.bill.billNo).padStart(4, "0")} saved · New bill started`
+          : (data.toast ?? null),
         micState: "idle",
         isOffline: false,
       });
@@ -137,6 +157,12 @@ export const useBillStore = create<BillState>((set, get) => ({
       if (data.readback?.text && onReadback) {
         onReadback(data.readback.text, data.readback.lang ?? lang);
       }
+
+      if (isFinished) {
+        await get().newBill({ keepFeedback: true });
+      }
+
+      return !data.clarify;
     } catch {
       await enqueueUtterance({
         id: `${bill.id}:${nextSeq}`,
@@ -151,6 +177,7 @@ export const useBillStore = create<BillState>((set, get) => ({
         isOffline: true,
         toast: lang === "bn" ? "Offline — queue kora holo" : "Connecting... queued",
       });
+      return false;
     }
   },
 
@@ -190,16 +217,27 @@ export const useBillStore = create<BillState>((set, get) => ({
       if (!res.ok) throw new Error("Command failed");
       const data = await res.json();
 
+      const isFinished =
+        cmd.type === "finish" &&
+        !data.question &&
+        (data.bill?.lines?.length ?? 0) > 0;
+
       set({
         bill: data.bill,
         todayTotal: data.todayTotal ?? get().todayTotal,
         pendingQuestion: data.question ?? null,
         readbackText: data.readback?.text ?? null,
-        toast: data.toast ?? null,
+        toast: isFinished
+          ? `Bill #${String(data.bill.billNo).padStart(4, "0")} saved · New bill started`
+          : (data.toast ?? null),
       });
 
       if (data.readback?.text && onReadback) {
         onReadback(data.readback.text, data.readback.lang ?? lang);
+      }
+
+      if (isFinished) {
+        await get().newBill({ keepFeedback: true });
       }
     } catch {
       set({
@@ -208,20 +246,23 @@ export const useBillStore = create<BillState>((set, get) => ({
     }
   },
 
-  newBill: async () => {
+  newBill: async (opts?: { keepFeedback?: boolean }) => {
     try {
       const res = await fetch("/api/bills", { method: "POST" });
       if (!res.ok) throw new Error("Failed to create bill");
       const data = await res.json();
-      set({
+      if (typeof window !== "undefined" && window.location.search.includes("billId=")) {
+        window.history.replaceState(null, "", "/");
+      }
+      set((state) => ({
         bill: data.bill,
         pendingQuestion: null,
         clarify: null,
-        readbackText: null,
-        finalTranscript: "",
+        readbackText: opts?.keepFeedback ? state.readbackText : null,
+        finalTranscript: opts?.keepFeedback ? state.finalTranscript : "",
         partialTranscript: "",
         clientSeq: 0,
-      });
+      }));
     } catch {
       set({ toast: "Could not start new bill" });
     }

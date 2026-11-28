@@ -5,6 +5,7 @@ test.describe("M1 Core Acceptance Tests (AT-01..AT-06, AT-10)", () => {
     await request.post("/api/demo/reset", { data: { profile: "fresh" } });
     await page.goto("/");
     await page.waitForFunction(() => typeof window.__injectTranscript === "function");
+    await page.getByTestId("lang-select").selectOption("hi");
   });
 
   test("AT-01: 5 spoken items auto-fill and finish readback", async ({ page }) => {

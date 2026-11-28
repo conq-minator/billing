@@ -29,6 +29,12 @@ export function ActionBar({
     window.open(buildWhatsAppUrl({ text }), "_blank");
   };
 
+  const handlePrintAndDone = async () => {
+    if (!bill) return;
+    window.open(`/print/${bill.id}`, "_blank");
+    await sendCommand({ type: "finish" });
+  };
+
   return (
     <div className="grid grid-cols-5 gap-1.5">
       <button
@@ -36,10 +42,27 @@ export function ActionBar({
         disabled={!hasLines}
         onClick={() => sendCommand({ type: "finish" })}
         data-testid="action-done"
-        className="flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-xl bg-orange-600 px-2 py-1.5 text-xs font-semibold text-white hover:bg-orange-700 disabled:opacity-40"
+        title="Save bill and start a new bill"
+        className="flex min-h-[52px] flex-col items-center justify-center gap-0.5 rounded-xl bg-orange-600 px-1.5 py-1.5 text-[11px] font-semibold text-white shadow-xs hover:bg-orange-700 disabled:opacity-40 transition"
       >
         <CheckCircle2 className="h-4 w-4" />
-        <span>{dict.counter.done}</span>
+        <span className="truncate max-w-full">
+          {lang === "en" ? "Done & New" : dict.counter.done}
+        </span>
+      </button>
+
+      <button
+        type="button"
+        disabled={!hasLines || !bill}
+        onClick={handlePrintAndDone}
+        data-testid="action-print"
+        title="Print receipt, save bill and start a new bill"
+        className="flex min-h-[52px] flex-col items-center justify-center gap-0.5 rounded-xl border border-stone-200 bg-white px-1.5 py-1.5 text-[11px] font-semibold text-stone-800 hover:bg-stone-50 disabled:opacity-40 transition"
+      >
+        <Printer className="h-4 w-4" />
+        <span className="truncate max-w-full">
+          {lang === "en" ? "Print & Done" : dict.counter.print}
+        </span>
       </button>
 
       <button
@@ -47,7 +70,7 @@ export function ActionBar({
         disabled={!hasLines}
         onClick={onOpenQr}
         data-testid="action-upi"
-        className="flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-xl border border-stone-200 bg-white px-2 py-1.5 text-xs font-semibold text-stone-800 hover:bg-stone-50 disabled:opacity-40"
+        className="flex min-h-[52px] flex-col items-center justify-center gap-0.5 rounded-xl border border-stone-200 bg-white px-1.5 py-1.5 text-[11px] font-semibold text-stone-800 hover:bg-stone-50 disabled:opacity-40 transition"
       >
         <QrCode className="h-4 w-4" />
         <span>{dict.counter.upiQr}</span>
@@ -58,7 +81,7 @@ export function ActionBar({
         disabled={!hasLines}
         onClick={handleWhatsApp}
         data-testid="action-whatsapp"
-        className="flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-xl border border-stone-200 bg-white px-2 py-1.5 text-xs font-semibold text-stone-800 hover:bg-stone-50 disabled:opacity-40"
+        className="flex min-h-[52px] flex-col items-center justify-center gap-0.5 rounded-xl border border-stone-200 bg-white px-1.5 py-1.5 text-[11px] font-semibold text-stone-800 hover:bg-stone-50 disabled:opacity-40 transition"
       >
         <Share2 className="h-4 w-4" />
         <span className="truncate max-w-full">{dict.counter.whatsapp}</span>
@@ -66,22 +89,9 @@ export function ActionBar({
 
       <button
         type="button"
-        disabled={!hasLines || !bill}
-        onClick={() => {
-          if (bill) window.open(`/print/${bill.id}`, "_blank");
-        }}
-        data-testid="action-print"
-        className="flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-xl border border-stone-200 bg-white px-2 py-1.5 text-xs font-semibold text-stone-800 hover:bg-stone-50 disabled:opacity-40"
-      >
-        <Printer className="h-4 w-4" />
-        <span>{dict.counter.print}</span>
-      </button>
-
-      <button
-        type="button"
         onClick={() => newBill()}
         data-testid="action-new-bill"
-        className="flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-xl border border-stone-200 bg-white px-2 py-1.5 text-xs font-semibold text-stone-800 hover:bg-stone-50"
+        className="flex min-h-[52px] flex-col items-center justify-center gap-0.5 rounded-xl border border-stone-200 bg-white px-1.5 py-1.5 text-[11px] font-semibold text-stone-800 hover:bg-stone-50 transition"
       >
         <FilePlus2 className="h-4 w-4" />
         <span className="truncate max-w-full">{dict.counter.newBill}</span>

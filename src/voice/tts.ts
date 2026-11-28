@@ -2,15 +2,11 @@ import type { Lang } from "@/engine/types";
 
 const memoryCache = new Map<string, string>();
 let currentAudio: HTMLAudioElement | null = null;
+let speakingFlag = false;
 
-const COMMON_PHRASES: Array<{ lang: Lang; text: string }> = [
-  { lang: "hi", text: "UPI ya cash?" },
-  { lang: "hi", text: "Phir se boliye?" },
-  { lang: "bn", text: "UPI na cash?" },
-  { lang: "bn", text: "Abar bolben?" },
-  { lang: "en", text: "UPI or cash?" },
-  { lang: "en", text: "Please say that again?" },
-];
+export function isTtsSpeaking(): boolean {
+  return speakingFlag;
+}
 
 export async function speakReadback(
   text: string,
@@ -34,6 +30,7 @@ export async function speakReadback(
     }
     currentAudio = null;
   }
+  speakingFlag = false;
 
   const key = `${lang}:${text}`;
 
@@ -57,13 +54,27 @@ export async function speakReadback(
       if (audioUrl) {
         const audio = new Audio(audioUrl);
         currentAudio = audio;
+        speakingFlag = true;
         audio.onended = () => {
-          if (currentAudio === audio) currentAudio = null;
+          if (currentAudio === audio) {
+            currentAudio = null;
+            // Small tail buffer to avoid speaker echo
+            setTimeout(() => {
+              if (!currentAudio) speakingFlag = false;
+            }, 350);
+          }
+        };
+        audio.onerror = () => {
+          if (currentAudio === audio) {
+            currentAudio = null;
+            speakingFlag = false;
+          }
         };
         await audio.play();
         return;
       }
     } catch (err) {
+      speakingFlag = false;
       console.warn("Gemini TTS audio play failed:", err);
     }
   }
@@ -78,21 +89,6 @@ export async function speakReadback(
 }
 
 export function prewarmTts(provider: "gemini" | "browser" = "gemini"): void {
-  if (provider === "browser" || typeof window === "undefined") return;
-  for (const p of COMMON_PHRASES) {
-    const key = `${p.lang}:${p.text}`;
-    if (memoryCache.has(key)) continue;
-    fetch("/api/tts", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(p),
-    })
-      .then((res) => (res.ok ? res.blob() : null))
-      .then((blob) => {
-        if (blob) {
-          memoryCache.set(key, URL.createObjectURL(blob));
-        }
-      })
-      .catch(() => {});
-  }
+  // No-op: avoid consuming Gemini TTS free-tier quota on page load; audio caches dynamically on first speak
+  void provider;
 }

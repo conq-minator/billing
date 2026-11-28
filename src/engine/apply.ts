@@ -9,7 +9,12 @@ import { recordDiscountScopeAnswer } from "./discountLearning";
 import { normalizeItemName } from "./normalize";
 import { applyPaymentIntent, resolveOrCreateCustomer } from "./payment";
 import { pendingQuestions } from "./pending";
-import { readbackBillItems, readbackFinish } from "./readback";
+import {
+  readbackBillItems,
+  readbackFinish,
+  readbackItemsAdded,
+  readbackLineEdited,
+} from "./readback";
 import { resolveItem } from "./resolveItem";
 import { computeTotals } from "./totals";
 import type {
@@ -84,6 +89,7 @@ export function apply(intent: Intent, ctx: EngineContext): EngineResult {
 
   if (intent.intent === "ADD_ITEMS") {
     let lastLineId = bill.sessionState.lastLineId;
+    const addedLines: BillLine[] = [];
 
     for (const spoken of intent.items) {
       const resolved = resolveItem(spoken.name, workingCatalogue);
@@ -145,7 +151,7 @@ export function apply(intent: Intent, ctx: EngineContext): EngineResult {
 
       const lineId = newId();
       lastLineId = lineId;
-      bill.lines.push({
+      const newLine: BillLine = {
         id: lineId,
         lineNo: bill.lines.length + 1,
         itemId: item.id,
@@ -158,7 +164,9 @@ export function apply(intent: Intent, ctx: EngineContext): EngineResult {
         lineDiscountValue: null,
         lineDiscountAmount: 0,
         flags: filled.flags,
-      });
+      };
+      bill.lines.push(newLine);
+      addedLines.push(newLine);
     }
 
     bill.sessionState.phase = "OPEN";
@@ -182,7 +190,14 @@ export function apply(intent: Intent, ctx: EngineContext): EngineResult {
 
     bill = computeTotals(bill);
 
-    return { bill, effects };
+    const addedReadback = readbackItemsAdded(addedLines, bill, ctx.lang);
+    return {
+      bill,
+      effects,
+      readback: addedReadback
+        ? { text: addedReadback, lang: ctx.lang }
+        : undefined,
+    };
   }
 
   if (intent.intent === "EDIT_LINE" || intent.intent === "SET_PRICE") {
@@ -253,7 +268,12 @@ export function apply(intent: Intent, ctx: EngineContext): EngineResult {
 
     bill.sessionState.lastLineId = line.id;
     bill = computeTotals(bill);
-    return { bill, effects, toast };
+    return {
+      bill,
+      effects,
+      toast,
+      readback: { text: readbackLineEdited(line, bill, ctx.lang), lang: ctx.lang },
+    };
   }
 
   if (intent.intent === "REMOVE_LINE") {
@@ -290,6 +310,8 @@ export function apply(intent: Intent, ctx: EngineContext): EngineResult {
       };
     }
 
+    bill.status = bill.status === "edited" ? "edited" : "final";
+    bill.finalizedAt = bill.finalizedAt ?? ctx.now;
     bill.sessionState.phase = "AWAITING_PAYMENT";
     return {
       bill,

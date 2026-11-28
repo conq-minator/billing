@@ -34,7 +34,12 @@ export function CounterScreen({
   const [showDebugBox, setShowDebugBox] = useState(demoMode);
 
   useEffect(() => {
-    void init();
+    const params =
+      typeof window !== "undefined"
+        ? new URLSearchParams(window.location.search)
+        : null;
+    const billId = params?.get("billId") ?? undefined;
+    void init(billId);
   }, [init]);
 
   useEffect(() => {
@@ -70,7 +75,7 @@ export function CounterScreen({
         <div
           role="status"
           data-testid="toast-banner"
-          className="mx-auto mt-2 w-full max-w-5xl px-3"
+          className="mx-auto mt-2 w-full max-w-6xl px-4"
         >
           <div className="rounded-xl bg-stone-900 px-4 py-2.5 text-sm font-medium text-white shadow-md">
             {toast}
@@ -78,7 +83,7 @@ export function CounterScreen({
         </div>
       )}
 
-      <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-3 p-3 lg:grid lg:grid-cols-12 lg:items-start">
+      <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-4 p-3 sm:p-4 lg:grid lg:grid-cols-12 lg:items-start lg:gap-6">
         <section className="flex flex-1 flex-col gap-3 lg:col-span-7">
           {loading || !bill ? (
             <div className="rounded-2xl border border-stone-200 bg-white p-8 text-center text-sm text-stone-500">

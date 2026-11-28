@@ -225,6 +225,7 @@ export async function parseWithLlm(params: {
   bill: Bill;
   pendingQuestion?: Question | null;
   customerNames: string[];
+  recentContext?: string;
 }): Promise<{ intent: Intent; cacheReadTokens: number; fromFixture: boolean }> {
   const env = getEnv();
 

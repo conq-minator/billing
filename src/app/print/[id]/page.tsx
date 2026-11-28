@@ -1,5 +1,4 @@
 import { notFound } from "next/navigation";
-import { generateQrSvg } from "@/bill/upi";
 import { toBillViewModel } from "@/bill/viewModel";
 import { PrintTrigger } from "@/components/PrintTrigger";
 import { getDb } from "@/db/client";
@@ -18,16 +17,16 @@ export default async function PrintBillPage(props: {
   const shopRow = await getShopRow(db, bill.shopId);
   if (!shopRow) notFound();
 
-  const vm = toBillViewModel(bill, shopRow, "hi");
-  const qrSvg = await generateQrSvg(vm.upiUri);
+  const vm = toBillViewModel(bill, shopRow, "en");
 
   return (
     <div className="mx-auto w-[58mm] bg-white p-2 font-mono text-[11px] leading-tight text-black">
       <PrintTrigger />
       <div className="text-center">
         <div className="text-sm font-bold uppercase">{vm.shopName}</div>
-        <div>{vm.shopAddress}</div>
-        <div>{vm.shopPhone}</div>
+        {vm.shopAddress && <div>{vm.shopAddress}</div>}
+        {vm.shopPhone && <div>{vm.shopPhone}</div>}
+        {vm.gstin && <div className="font-semibold">GSTIN: {vm.gstin}</div>}
       </div>
 
       <div className="my-2 border-y border-dashed border-black py-1 text-[10px]">
@@ -78,12 +77,8 @@ export default async function PrintBillPage(props: {
         </div>
       </div>
 
-      <div className="mt-2 flex flex-col items-center">
-        <div
-          className="h-28 w-28"
-          dangerouslySetInnerHTML={{ __html: qrSvg }}
-        />
-        <div className="mt-1 text-[10px]">Scan to Pay · Boli-Quote</div>
+      <div className="mt-3 border-t border-dashed border-black pt-2 text-center text-[10px]">
+        <div>Thank you! Visit again</div>
       </div>
     </div>
   );
