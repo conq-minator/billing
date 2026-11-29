@@ -15,21 +15,35 @@ const globalForDb = globalThis as unknown as {
 };
 
 export function getDb(): AppDb {
-  if (globalForDb.__boliDb) return globalForDb.__boliDb;
-
   let databaseUrl = process.env.DATABASE_URL?.trim();
   if (!databaseUrl) {
     try {
       // eslint-disable-next-line @typescript-eslint/no-require-imports
       const { getCloudflareContext } = require("@opennextjs/cloudflare");
-      databaseUrl = getCloudflareContext?.()?.env?.DATABASE_URL?.trim();
+      const cfEnv = getCloudflareContext?.()?.env;
+      databaseUrl = cfEnv?.DATABASE_URL?.trim();
+      if (databaseUrl) {
+        process.env.DATABASE_URL = databaseUrl;
+      }
     } catch {}
   }
+
+  // If already connected to Neon pool, reuse it
+  if (globalForDb.__boliDb && globalForDb.__boliPgPool) {
+    return globalForDb.__boliDb;
+  }
+
   if (databaseUrl) {
+    if (globalForDb.__boliPglite) {
+      globalForDb.__boliPglite = undefined;
+      globalForDb.__boliDb = undefined;
+    }
     globalForDb.__boliPgPool = new Pool({ connectionString: databaseUrl });
     globalForDb.__boliDb = drizzleNeon(globalForDb.__boliPgPool, { schema });
     return globalForDb.__boliDb;
   }
+
+  if (globalForDb.__boliDb) return globalForDb.__boliDb;
 
   const dataDir = process.env.PGLITE_DIR || "./.pglite";
   globalForDb.__boliPglite = new PGlite(dataDir);

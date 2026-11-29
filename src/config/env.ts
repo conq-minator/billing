@@ -50,16 +50,28 @@ function getRawEnv(key: string): string | undefined {
   try {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { getCloudflareContext } = require("@opennextjs/cloudflare");
-    const cfEnv = getCloudflareContext?.()?.env;
-    if (cfEnv && typeof cfEnv[key] === "string") {
-      return cfEnv[key];
+    const cf = getCloudflareContext?.();
+    const cfEnv = cf?.env;
+    if (cfEnv) {
+      // Sync all Cloudflare environment variables to process.env
+      for (const [k, v] of Object.entries(cfEnv)) {
+        if (typeof v === "string" && !process.env[k]) {
+          process.env[k] = v;
+        }
+      }
+      if (typeof cfEnv[key] === "string") {
+        return cfEnv[key];
+      }
     }
   } catch {}
   return undefined;
 }
 
 export function getEnv(): RuntimeConfig {
-  if (cachedConfig) return cachedConfig;
+  // Only use cached config if it was successfully resolved without fallbacks
+  if (cachedConfig && cachedConfig.fallbackReasons.length === 0) {
+    return cachedConfig;
+  }
 
   const parsed = EnvSchema.parse({
     DATABASE_URL: getRawEnv("DATABASE_URL"),
