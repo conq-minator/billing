@@ -44,9 +44,15 @@ export type RuntimeConfig = AppEnv & {
 };
 
 let cachedConfig: RuntimeConfig | null = null;
+let generatedEnv: Record<string, string> = {};
+try {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  generatedEnv = require("./generated-env.json");
+} catch {}
 
 function getRawEnv(key: string): string | undefined {
   if (process.env[key]) return process.env[key];
+  if (generatedEnv[key]) return generatedEnv[key];
   try {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { getCloudflareContext } = require("@opennextjs/cloudflare");

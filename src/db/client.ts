@@ -14,8 +14,14 @@ const globalForDb = globalThis as unknown as {
   __boliPgPool?: Pool;
 };
 
+let generatedDbEnv: Record<string, string> = {};
+try {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  generatedDbEnv = require("../config/generated-env.json");
+} catch {}
+
 export function getDb(): AppDb {
-  let databaseUrl = process.env.DATABASE_URL?.trim();
+  let databaseUrl = process.env.DATABASE_URL?.trim() || generatedDbEnv.DATABASE_URL?.trim();
   if (!databaseUrl) {
     try {
       // eslint-disable-next-line @typescript-eslint/no-require-imports
