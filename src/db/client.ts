@@ -1,12 +1,12 @@
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle as drizzlePglite, PgliteDatabase } from "drizzle-orm/pglite";
-import { drizzle as drizzlePg, NodePgDatabase } from "drizzle-orm/node-postgres";
-import { Pool } from "pg";
+import { drizzle as drizzleNeon, NeonDatabase } from "drizzle-orm/neon-serverless";
+import { Pool } from "@neondatabase/serverless";
 import * as schema from "./schema";
 
 export type AppDb =
   | PgliteDatabase<typeof schema>
-  | NodePgDatabase<typeof schema>;
+  | NeonDatabase<typeof schema>;
 
 const globalForDb = globalThis as unknown as {
   __boliDb?: AppDb;
@@ -17,10 +17,17 @@ const globalForDb = globalThis as unknown as {
 export function getDb(): AppDb {
   if (globalForDb.__boliDb) return globalForDb.__boliDb;
 
-  const databaseUrl = process.env.DATABASE_URL?.trim();
+  let databaseUrl = process.env.DATABASE_URL?.trim();
+  if (!databaseUrl) {
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { getCloudflareContext } = require("@opennextjs/cloudflare");
+      databaseUrl = getCloudflareContext?.()?.env?.DATABASE_URL?.trim();
+    } catch {}
+  }
   if (databaseUrl) {
     globalForDb.__boliPgPool = new Pool({ connectionString: databaseUrl });
-    globalForDb.__boliDb = drizzlePg(globalForDb.__boliPgPool, { schema });
+    globalForDb.__boliDb = drizzleNeon(globalForDb.__boliPgPool, { schema });
     return globalForDb.__boliDb;
   }
 

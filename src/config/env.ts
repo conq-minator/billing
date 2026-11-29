@@ -45,30 +45,43 @@ export type RuntimeConfig = AppEnv & {
 
 let cachedConfig: RuntimeConfig | null = null;
 
+function getRawEnv(key: string): string | undefined {
+  if (process.env[key]) return process.env[key];
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { getCloudflareContext } = require("@opennextjs/cloudflare");
+    const cfEnv = getCloudflareContext?.()?.env;
+    if (cfEnv && typeof cfEnv[key] === "string") {
+      return cfEnv[key];
+    }
+  } catch {}
+  return undefined;
+}
+
 export function getEnv(): RuntimeConfig {
   if (cachedConfig) return cachedConfig;
 
   const parsed = EnvSchema.parse({
-    DATABASE_URL: process.env.DATABASE_URL || undefined,
-    LLM_PROVIDER: process.env.LLM_PROVIDER || undefined,
-    GEMINI_API_KEY: process.env.GEMINI_API_KEY || undefined,
-    GEMINI_API_KEY_2: process.env.GEMINI_API_KEY_2 || undefined,
-    GEMINI_API_KEY_3: process.env.GEMINI_API_KEY_3 || undefined,
-    GEMINI_MODEL: process.env.GEMINI_MODEL || undefined,
-    GEMINI_STT_MODEL: process.env.GEMINI_STT_MODEL || undefined,
-    GEMINI_TTS_MODEL: process.env.GEMINI_TTS_MODEL || undefined,
-    GROQ_API_KEY: process.env.GROQ_API_KEY || undefined,
-    GROQ_LLM_MODEL: process.env.GROQ_LLM_MODEL || undefined,
-    GROQ_STT_MODEL: process.env.GROQ_STT_MODEL || undefined,
-    ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY || undefined,
-    LLM_MODEL: process.env.LLM_MODEL || undefined,
-    LLM_MODE: process.env.LLM_MODE || undefined,
-    STT_PROVIDER: process.env.STT_PROVIDER || undefined,
-    TTS_PROVIDER: process.env.TTS_PROVIDER || undefined,
-    NEXT_PUBLIC_APP_URL: process.env.NEXT_PUBLIC_APP_URL || undefined,
-    DEFAULT_LANG_PRIMARY: process.env.DEFAULT_LANG_PRIMARY || undefined,
-    DEFAULT_LANG_SECONDARY: process.env.DEFAULT_LANG_SECONDARY || undefined,
-    DEMO_MODE: process.env.DEMO_MODE || undefined,
+    DATABASE_URL: getRawEnv("DATABASE_URL"),
+    LLM_PROVIDER: getRawEnv("LLM_PROVIDER"),
+    GEMINI_API_KEY: getRawEnv("GEMINI_API_KEY"),
+    GEMINI_API_KEY_2: getRawEnv("GEMINI_API_KEY_2"),
+    GEMINI_API_KEY_3: getRawEnv("GEMINI_API_KEY_3"),
+    GEMINI_MODEL: getRawEnv("GEMINI_MODEL"),
+    GEMINI_STT_MODEL: getRawEnv("GEMINI_STT_MODEL"),
+    GEMINI_TTS_MODEL: getRawEnv("GEMINI_TTS_MODEL"),
+    GROQ_API_KEY: getRawEnv("GROQ_API_KEY"),
+    GROQ_LLM_MODEL: getRawEnv("GROQ_LLM_MODEL"),
+    GROQ_STT_MODEL: getRawEnv("GROQ_STT_MODEL"),
+    ANTHROPIC_API_KEY: getRawEnv("ANTHROPIC_API_KEY"),
+    LLM_MODEL: getRawEnv("LLM_MODEL"),
+    LLM_MODE: getRawEnv("LLM_MODE"),
+    STT_PROVIDER: getRawEnv("STT_PROVIDER"),
+    TTS_PROVIDER: getRawEnv("TTS_PROVIDER"),
+    NEXT_PUBLIC_APP_URL: getRawEnv("NEXT_PUBLIC_APP_URL"),
+    DEFAULT_LANG_PRIMARY: getRawEnv("DEFAULT_LANG_PRIMARY"),
+    DEFAULT_LANG_SECONDARY: getRawEnv("DEFAULT_LANG_SECONDARY"),
+    DEMO_MODE: getRawEnv("DEMO_MODE"),
   });
 
   const fallbackReasons: string[] = [];
