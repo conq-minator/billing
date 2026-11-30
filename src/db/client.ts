@@ -37,8 +37,11 @@ export function getDb(): AppDb {
     } catch {}
   }
 
-  // If already connected to Neon pool, reuse it
-  if (globalForDb.__boliDb && globalForDb.__boliPgPool) {
+  const isCloudflare =
+    typeof (globalThis as Record<string, unknown>).WebSocketPair !== "undefined";
+
+  // Reuse pool only in long-lived Node.js runtimes; Cloudflare Workers closes sockets per request
+  if (!isCloudflare && globalForDb.__boliDb && globalForDb.__boliPgPool) {
     return globalForDb.__boliDb;
   }
 
@@ -47,19 +50,23 @@ export function getDb(): AppDb {
       globalForDb.__boliPglite = undefined;
       globalForDb.__boliDb = undefined;
     }
+    let dbInstance: AppDb;
     if (databaseUrl.includes("neon.tech")) {
       const pool = new NeonPool({ connectionString: databaseUrl });
-      globalForDb.__boliPgPool = pool;
-      globalForDb.__boliDb = drizzleNeon(pool, { schema });
+      if (!isCloudflare) globalForDb.__boliPgPool = pool;
+      dbInstance = drizzleNeon(pool, { schema });
     } else {
       const pool = new PgPool({
         connectionString: databaseUrl,
+        max: isCloudflare ? 1 : 10,
+        connectionTimeoutMillis: 5000,
         ssl: databaseUrl.includes("localhost") ? false : { rejectUnauthorized: false },
       });
-      globalForDb.__boliPgPool = pool;
-      globalForDb.__boliDb = drizzlePg(pool, { schema });
+      if (!isCloudflare) globalForDb.__boliPgPool = pool;
+      dbInstance = drizzlePg(pool, { schema });
     }
-    return globalForDb.__boliDb;
+    if (!isCloudflare) globalForDb.__boliDb = dbInstance;
+    return dbInstance;
   }
 
   if (globalForDb.__boliDb) return globalForDb.__boliDb;
