@@ -8,6 +8,7 @@ const EnvSchema = z.object({
   GEMINI_API_KEY: z.string().optional().default(""),
   GEMINI_API_KEY_2: z.string().optional().default(""),
   GEMINI_API_KEY_3: z.string().optional().default(""),
+  GEMINI_PROXY_URL: z.string().optional().default(""),
   GEMINI_MODEL: z.string().default("gemini-3.5-flash-lite"),
   GEMINI_STT_MODEL: z.string().default("gemini-3.5-transcribe"),
   GEMINI_TTS_MODEL: z.string().default("gemini-3.8-flash-lite-tts"),
@@ -51,8 +52,10 @@ try {
 } catch {}
 
 function getRawEnv(key: string): string | undefined {
-  if (process.env[key]) return process.env[key];
-  if (generatedEnv[key]) return generatedEnv[key];
+  const isRealValue = (val: string | undefined): val is string =>
+    Boolean(val && val !== "build_placeholder");
+  if (isRealValue(process.env[key])) return process.env[key];
+  if (isRealValue(generatedEnv[key])) return generatedEnv[key];
   try {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { getCloudflareContext } = require("@opennextjs/cloudflare");
@@ -85,6 +88,7 @@ export function getEnv(): RuntimeConfig {
     GEMINI_API_KEY: getRawEnv("GEMINI_API_KEY"),
     GEMINI_API_KEY_2: getRawEnv("GEMINI_API_KEY_2"),
     GEMINI_API_KEY_3: getRawEnv("GEMINI_API_KEY_3"),
+    GEMINI_PROXY_URL: getRawEnv("GEMINI_PROXY_URL"),
     GEMINI_MODEL: getRawEnv("GEMINI_MODEL"),
     GEMINI_STT_MODEL: getRawEnv("GEMINI_STT_MODEL"),
     GEMINI_TTS_MODEL: getRawEnv("GEMINI_TTS_MODEL"),
@@ -104,6 +108,13 @@ export function getEnv(): RuntimeConfig {
 
   const fallbackReasons: string[] = [];
 
+  const hasGemini = Boolean(
+    parsed.GEMINI_API_KEY ||
+      parsed.GEMINI_API_KEY_2 ||
+      parsed.GEMINI_API_KEY_3 ||
+      parsed.GEMINI_PROXY_URL
+  );
+
   // Resolve LLM provider (Gemini > Groq > Anthropic > Fixture)
   let effectiveLlmProvider: EffectiveLlmProvider = "fixture";
   let effectiveLlmMode = parsed.LLM_MODE;
@@ -111,14 +122,14 @@ export function getEnv(): RuntimeConfig {
   if (effectiveLlmMode === "fixture" || parsed.LLM_PROVIDER === "fixture") {
     effectiveLlmMode = "fixture";
     effectiveLlmProvider = "fixture";
-  } else if (parsed.LLM_PROVIDER === "gemini" && parsed.GEMINI_API_KEY) {
+  } else if (parsed.LLM_PROVIDER === "gemini" && hasGemini) {
     effectiveLlmProvider = "gemini";
   } else if (parsed.LLM_PROVIDER === "groq" && parsed.GROQ_API_KEY) {
     effectiveLlmProvider = "groq";
   } else if (parsed.LLM_PROVIDER === "anthropic" && parsed.ANTHROPIC_API_KEY) {
     effectiveLlmProvider = "anthropic";
   } else if (parsed.LLM_PROVIDER === "auto") {
-    if (parsed.GEMINI_API_KEY) effectiveLlmProvider = "gemini";
+    if (hasGemini) effectiveLlmProvider = "gemini";
     else if (parsed.GROQ_API_KEY) effectiveLlmProvider = "groq";
     else if (parsed.ANTHROPIC_API_KEY) effectiveLlmProvider = "anthropic";
     else if (parsed.DEMO_MODE) {
@@ -146,10 +157,10 @@ export function getEnv(): RuntimeConfig {
     effectiveSttProvider = "webspeech";
   } else if (parsed.STT_PROVIDER === "groq" && parsed.GROQ_API_KEY) {
     effectiveSttProvider = "groq";
-  } else if (parsed.STT_PROVIDER === "gemini" && (parsed.GEMINI_API_KEY || parsed.GEMINI_API_KEY_2 || parsed.GEMINI_API_KEY_3)) {
+  } else if (parsed.STT_PROVIDER === "gemini" && hasGemini) {
     effectiveSttProvider = "gemini";
   } else if (parsed.STT_PROVIDER === "auto") {
-    if (parsed.GEMINI_API_KEY || parsed.GEMINI_API_KEY_2 || parsed.GEMINI_API_KEY_3) effectiveSttProvider = "gemini";
+    if (hasGemini) effectiveSttProvider = "gemini";
     else if (parsed.GROQ_API_KEY) effectiveSttProvider = "groq";
     else {
       effectiveSttProvider = "webspeech";
@@ -165,10 +176,10 @@ export function getEnv(): RuntimeConfig {
   }
 
   let effectiveTtsProvider: "gemini" | "browser" = "browser";
-  if (parsed.TTS_PROVIDER === "gemini" && parsed.GEMINI_API_KEY) {
+  if (parsed.TTS_PROVIDER === "gemini" && hasGemini) {
     effectiveTtsProvider = "gemini";
   } else if (parsed.TTS_PROVIDER === "auto") {
-    effectiveTtsProvider = parsed.GEMINI_API_KEY ? "gemini" : "browser";
+    effectiveTtsProvider = hasGemini ? "gemini" : "browser";
   }
 
   if (!parsed.DATABASE_URL) {

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { getEnv, getGeminiApiKeys } from "@/config/env";
+import { getEnv } from "@/config/env";
+import { hasGeminiAccess } from "@/config/geminiClient";
 import { getDb } from "@/db/client";
 import { getTodaySalesTotal } from "@/db/repo/bills";
 import {
@@ -48,10 +49,9 @@ export async function POST(req: Request) {
     else if (mimeType.includes("ogg")) mimeType = "audio/ogg";
 
     const db = getDb();
-    const geminiKeys = getGeminiApiKeys();
 
-    // 1. Primary Engine: Multimodal Gemini Audio -> Intent (with triple key rotation)
-    if (geminiKeys.length > 0) {
+    // 1. Primary Engine: Multimodal Gemini Audio -> Intent (direct keys or proxy)
+    if (hasGeminiAccess()) {
       try {
         const result = await processAudioTurn(db, {
           billId,

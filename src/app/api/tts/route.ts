@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getEnv, getGeminiApiKeys } from "@/config/env";
+import { getEnv } from "@/config/env";
+import {
+  callGeminiGenerateContent,
+  hasGeminiAccess,
+} from "@/config/geminiClient";
 
 const TtsSchema = z.object({
   text: z.string().min(1).max(400),
@@ -40,8 +44,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Invalid TTS payload" }, { status: 400 });
     }
 
-    const geminiKeys = getGeminiApiKeys();
-    if (geminiKeys.length > 0) {
+    if (hasGeminiAccess()) {
       const candidateModels = [
         "gemini-3.8-flash-tts",
         env.GEMINI_TTS_MODEL && !env.GEMINI_TTS_MODEL.includes("2.5")
@@ -51,42 +54,38 @@ export async function POST(req: Request) {
       const uniqueModels = [...new Set(candidateModels)].slice(0, 2);
       const now = Date.now();
 
-      for (const key of geminiKeys.slice(0, 2)) {
-        for (const model of uniqueModels) {
-          const cooldownKey = `${key.slice(-6)}_${model}`;
-          const until = ttsCooldownUntil.get(cooldownKey) ?? 0;
-          if (until > now) continue;
+      for (const model of uniqueModels) {
+        const until = ttsCooldownUntil.get(model) ?? 0;
+        if (until > now) continue;
 
-          try {
-            const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-              model
-            )}:generateContent?key=${encodeURIComponent(key)}`;
-
-            const res = await fetch(url, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              signal: AbortSignal.timeout(6000),
-              body: JSON.stringify({
-                contents: [{ role: "user", parts: [{ text: parsed.data.text }] }],
-                generationConfig: {
-                  responseModalities: ["AUDIO"],
-                  speechConfig: {
-                    voiceConfig: {
-                      prebuiltVoiceConfig: { voiceName: "Kore" },
-                    },
+        try {
+          const res = await callGeminiGenerateContent(
+            model,
+            {
+              contents: [{ role: "user", parts: [{ text: parsed.data.text }] }],
+              generationConfig: {
+                responseModalities: ["AUDIO"],
+                speechConfig: {
+                  voiceConfig: {
+                    prebuiltVoiceConfig: { voiceName: "Kore" },
                   },
                 },
-              }),
-            });
-
-            if (!res.ok) {
-              const errBody = await res.text();
-              console.warn(`Gemini TTS model ${model} failed (${res.status}): ${errBody.slice(0, 150)}`);
-              if (res.status === 429) {
-                ttsCooldownUntil.set(cooldownKey, now + 60 * 1000);
+              },
+            },
+            6000,
+            (status, errBody) => {
+              console.warn(
+                `Gemini TTS model ${model} failed (${status}): ${errBody.slice(0, 150)}`
+              );
+              if (status === 429) {
+                ttsCooldownUntil.set(model, now + 60 * 1000);
               }
-              continue;
             }
+          );
+
+          if (!res.ok) {
+            continue;
+          }
 
             const data = (await res.json()) as {
               candidates?: Array<{
@@ -124,7 +123,6 @@ export async function POST(req: Request) {
           } catch (err) {
             console.warn(`Gemini TTS model ${model} error:`, err);
           }
-        }
       }
     }
 

@@ -1,5 +1,9 @@
 import { NextResponse } from "next/server";
-import { getEnv, getGeminiApiKeys } from "@/config/env";
+import { getEnv } from "@/config/env";
+import {
+  callGeminiGenerateContent,
+  hasGeminiAccess,
+} from "@/config/geminiClient";
 
 export async function POST(req: Request) {
   const env = getEnv();
@@ -68,9 +72,8 @@ export async function POST(req: Request) {
       }
     }
 
-    // Try Gemini STT across all configured API keys (GEMINI_API_KEY, GEMINI_API_KEY_2, GEMINI_API_KEY_3)
-    const geminiKeys = getGeminiApiKeys();
-    if (geminiKeys.length > 0) {
+    // Try Gemini STT across configured API keys or proxy
+    if (hasGeminiAccess()) {
       const base64Audio = audioBuf.toString("base64");
       
       let mimeType = file.type || "audio/webm";
@@ -95,41 +98,38 @@ export async function POST(req: Request) {
       ].slice(0, 2);
 
       let lastErrorMsg = "";
-      for (const key of geminiKeys.slice(0, 2)) {
-        for (const model of modelsToTry) {
-          try {
-            const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-              model
-            )}:generateContent?key=${encodeURIComponent(key)}`;
-
-            const res = await fetch(url, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              signal: AbortSignal.timeout(4000),
-              body: JSON.stringify({
-                contents: [
-                  {
-                    role: "user",
-                    parts: [
-                      {
-                        text: `Transcribe this Indian kirana store billing audio. ${langHint} Return ONLY the spoken words, nothing else.`,
-                      },
-                      { inlineData: { mimeType, data: base64Audio } },
-                    ],
-                  },
-                ],
-                generationConfig: {
-                  temperature: 0,
+      for (const model of modelsToTry) {
+        try {
+          const res = await callGeminiGenerateContent(
+            model,
+            {
+              contents: [
+                {
+                  role: "user",
+                  parts: [
+                    {
+                      text: `Transcribe this Indian kirana store billing audio. ${langHint} Return ONLY the spoken words, nothing else.`,
+                    },
+                    { inlineData: { mimeType, data: base64Audio } },
+                  ],
                 },
-              }),
-            });
-
-            if (!res.ok) {
-              lastErrorMsg = await res.text();
-              console.warn(`Gemini STT key/model ${model} failed (${res.status}): ${lastErrorMsg.slice(0, 120)}`);
-              // Try next model or next key
-              continue;
+              ],
+              generationConfig: {
+                temperature: 0,
+              },
+            },
+            4000,
+            (status, errBody) => {
+              lastErrorMsg = errBody;
+              console.warn(
+                `Gemini STT model ${model} failed (${status}): ${errBody.slice(0, 120)}`
+              );
             }
+          );
+
+          if (!res.ok) {
+            continue;
+          }
 
             const data = (await res.json()) as {
               candidates?: Array<{
@@ -154,7 +154,6 @@ export async function POST(req: Request) {
             lastErrorMsg = err instanceof Error ? err.message : String(err);
             console.warn(`Gemini STT model ${model} threw error:`, lastErrorMsg);
           }
-        }
       }
 
       // If Gemini STT fails or rate-limited on all keys, fallback to Groq STT

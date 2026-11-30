@@ -24,6 +24,7 @@ services:
       - LLM_PROVIDER=gemini
       - STT_PROVIDER=gemini
       - TTS_PROVIDER=gemini
+      - GEMINI_PROXY_URL=https://billing.soumik-bhuniya16.workers.dev
       - DEMO_MODE=true
     volumes:
       # Persistent local embedded database when DATABASE_URL is unset

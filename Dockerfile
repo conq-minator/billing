@@ -7,7 +7,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     ca-certificates \
   && rm -rf /var/lib/apt/lists/*
-RUN corepack enable && corepack prepare pnpm@latest --activate
+RUN corepack enable && corepack prepare pnpm@10 --activate
 
 # 1. Install dependencies
 FROM base AS deps
@@ -44,6 +44,7 @@ ENV GEMINI_TTS_MODEL=gemini-3.8-flash-tts
 ENV LLM_PROVIDER=gemini
 ENV STT_PROVIDER=gemini
 ENV TTS_PROVIDER=gemini
+ENV GEMINI_PROXY_URL=https://billing.soumik-bhuniya16.workers.dev
 ENV DEMO_MODE=true
 
 # Copy runtime assets (includes tsx for entrypoint migrations & seeding)
