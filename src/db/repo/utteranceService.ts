@@ -204,8 +204,15 @@ async function executeRoutedTurn(
   const tEngine = Date.now();
   const result = await db.transaction(async (tx) => {
     // Lock bill row on Postgres; PGlite serializes transactions
-    if (process.env.DATABASE_URL?.trim()) {
-      await tx.select({ id: bills.id }).from(bills).where(eq(bills.id, billId)).for("update");
+    const hasDatabase = Boolean(
+      process.env.DATABASE_URL?.trim() || getEnv().DATABASE_URL?.trim()
+    );
+    if (hasDatabase) {
+      await tx
+        .select({ id: bills.id })
+        .from(bills)
+        .where(eq(bills.id, billId))
+        .for("update");
     }
 
     const freshCtx = await loadEngineContext(tx as unknown as AppDb, billId, lang);

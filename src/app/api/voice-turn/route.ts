@@ -61,7 +61,10 @@ export async function POST(req: Request) {
           clientSeq,
           recentContext,
         });
-        const todayTotal = await getTodaySalesTotal(db, DEMO_SHOP_ID);
+        const todayTotal =
+          result.bill.status === "final"
+            ? await getTodaySalesTotal(db, DEMO_SHOP_ID)
+            : undefined;
         return NextResponse.json({
           ...result,
           todayTotal,
@@ -94,6 +97,7 @@ export async function POST(req: Request) {
               Authorization: `Bearer ${env.GROQ_API_KEY}`,
             },
             body: upstream,
+            signal: AbortSignal.timeout(3500),
           }
         );
 
@@ -108,7 +112,10 @@ export async function POST(req: Request) {
               clientSeq,
               recentContext,
             });
-            const todayTotal = await getTodaySalesTotal(db, DEMO_SHOP_ID);
+            const todayTotal =
+              result.bill.status === "final"
+                ? await getTodaySalesTotal(db, DEMO_SHOP_ID)
+                : undefined;
             return NextResponse.json({
               ...result,
               transcript,

@@ -29,11 +29,22 @@ const styles = StyleSheet.create({
     paddingBottom: 4,
     fontWeight: "bold",
   },
-  row: {
-    flexDirection: "row",
-    paddingVertical: 4,
+  rowWrap: {
     borderBottomWidth: 0.5,
     borderColor: "#e7e5e4",
+    paddingVertical: 4,
+  },
+  row: {
+    flexDirection: "row",
+  },
+  discRow: {
+    flexDirection: "row",
+    justifyContent: "flex-end",
+    marginTop: 1.5,
+  },
+  discText: {
+    fontSize: 8.5,
+    color: "#15803d",
   },
   colIdx: { width: "7%" },
   colItem: { width: "43%" },
@@ -98,16 +109,31 @@ export function BillPdf({
         </View>
 
         {vm.lines.map((l) => (
-          <View key={l.lineNo} style={styles.row}>
-            <Text style={styles.colIdx}>{l.lineNo}</Text>
-            <Text style={styles.colItem}>{l.name}</Text>
-            <Text style={styles.colQty}>{l.qtyText}</Text>
-            <Text style={styles.colRate}>{l.rateText}</Text>
-            <Text style={styles.colAmt}>{l.amountText}</Text>
+          <View key={l.lineNo} style={styles.rowWrap}>
+            <View style={styles.row}>
+              <Text style={styles.colIdx}>{l.lineNo}</Text>
+              <Text style={styles.colItem}>{l.name}</Text>
+              <Text style={styles.colQty}>{l.qtyText}</Text>
+              <Text style={styles.colRate}>{l.rateText}</Text>
+              <Text style={styles.colAmt}>{l.amountText}</Text>
+            </View>
+            {l.discountText ? (
+              <View style={styles.discRow}>
+                <Text style={styles.discText}>
+                  {l.discountLabel ?? "Disc"}: {l.discountText}
+                </Text>
+              </View>
+            ) : null}
           </View>
         ))}
 
         <View style={styles.totals}>
+          {vm.itemDiscountTotalText && (
+            <View style={styles.totalRow}>
+              <Text style={{ color: "#15803d" }}>Item discounts</Text>
+              <Text style={{ color: "#15803d" }}>{vm.itemDiscountTotalText}</Text>
+            </View>
+          )}
           <View style={styles.totalRow}>
             <Text>Subtotal</Text>
             <Text>{vm.subtotalText}</Text>

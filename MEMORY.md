@@ -28,6 +28,7 @@
 
 | # | Date | Decision | Why | Where |
 |---|------|----------|-----|-------|
+| D-010 | 2026-11-30 | Drop `bill_lines_item_id_items_id_fk` (`bill_lines.item_id` remains non-null snapshot UUID without FK restrict) | Allow deleting items from inventory without failing on historical bills or modifying bill lines | `src/db/schema.ts`, `drizzle/0001_cold_lockjaw.sql`, `src/app/api/items/route.ts` |
 | D-009 | 2026-11-27 | Support Gemini (`gemini-2.5-flash`) + Groq (`llama-3.3-70b-versatile`) for LLM and Groq Whisper (`whisper-large-v3-turbo`) for STT alongside Anthropic/Sarvam/fixture | User requested Groq + Gemini API keys | `src/config/env.ts`, `src/router/llm.ts`, `src/app/api/stt/session/route.ts` |
 | D-008 | 2026-11-27 | Round-off to nearest rupee by default (`ROUND_OFF_TO_PAISE = 100`); target-total discounts have round-off 0 | Spec shows a round-off line but no rule | PRD FR-9.2 |
 | D-007 | 2026-11-27 | Corrected PRD §9 sample: 5% of ₹656 = ₹32.80, round-off −0.20, total ₹623.00 | Original sketch arithmetic was off | PRD FR-9.1 |
@@ -64,6 +65,30 @@ Template — copy for every session / commit:
 - **Decisions / issues:** links to D-xxx / Q-xxx added
 - **Next:** the next task
 -->
+
+### S-008 · 2026-11-29 · Latency & Voice Engine Optimization + White Theme & Direct Navigation
+- **Milestone/task:** M4.5 Performance & Voice Reliability Pass
+- **Changed:**
+  - Resolved `sessionState.lastLineId` crash when parsing prompt context in `src/router/prompt.ts`.
+  - Removed unsupported `thinkingConfig` which triggered HTTP 400 errors with Gemini Flash models.
+  - Aligned Google Gemini models to `gemini-3.5-flash-lite`, `gemini-3.5-transcribe`, and `gemini-3.8-flash-lite-tts`.
+  - Added in-memory catalog and preference caching in `src/db/repo/bills.ts` to eliminate 3 redundant cross-globe DB queries per utterance.
+  - Implemented client audio pre-roll buffer (~600ms) and turn queue in `src/components/MicButton.tsx` to prevent clipping start words and racing turns.
+  - Removed synchronous `getTodaySalesTotal` from mid-bill item voice turns in `src/app/api/voice-turn/route.ts`.
+  - Added cross-platform cache cleanup in `package.json` for Windows compatibility.
+  - Redesigned landing page (`src/app/page.tsx`) to matching white light theme (`bg-stone-50`), right-centered text blocks, larger symbolic `“Quote”` logo with stylized quotation marks at both sides.
+  - Fixed "Counter" navigation links in `src/components/TopBar.tsx` and `src/components/MobileNav.tsx` to navigate directly to `/app` (Voice Billing Counter) instead of the home page.
+  - Added direct buttons for "Billing Counter" (`/app`) and "All Bills" (`/bills`) in header, hero, and bottom actions.
+  - Added `price_basis` support to `changes` in `src/router/intent.schema.ts`, `src/router/prompt.ts`, and `src/engine/apply.ts` so phrases like `"95 rupees per kg"` update unit rate rather than line total.
+  - Skipped blocking `getTodaySalesTotal` in `/api/utterance` mid-bill.
+  - Switched database driver in `src/db/client.ts` to support standard `pg` (`node-postgres`) for Supabase alongside Neon.
+  - Restored Gemini Kore TTS (`gemini-3.8-flash-tts`) as primary in `src/app/api/tts/route.ts`.
+  - Removed "Quote/Code" wake word standby mode and `~2s` timing labels from `src/components/MicButton.tsx`.
+  - Fixed inventory item deletion (`src/db/schema.ts`, `drizzle/0001_cold_lockjaw.sql`, `src/app/api/items/route.ts`, `src/app/items/page.tsx`) so items referenced on past/open bills can be deleted from inventory without deleting/modifying bill lines; invalidated catalog cache on item mutations.
+  - Added individual product discount display (`discountLabel`, `discountText`, `itemDiscountTotalText`) across `src/bill/viewModel.ts`, PDF (`src/bill/pdf.tsx`), PNG (`src/app/api/bills/[id]/png/route.tsx`), thermal print (`src/app/print/[id]/page.tsx`), and public share page (`src/app/b/[publicId]/page.tsx`).
+  - Fixed `Dockerfile` and `docker-compose.yml` (Node 22, missing `public/` guard, kept `tsx` for entrypoint migrations, normalized entrypoint CRLF, updated `GEMINI_TTS_MODEL=gemini-3.8-flash-tts`, updated healthcheck to `/api/health`).
+- **Tests:** `pnpm typecheck` (clean), `pnpm test` (79/79 passed), `pnpm build` (clean exit 0). Verified live on `http://localhost:3000` (health, `/api/tts` WAV, `/api/items` delete, and `/api/bills/:id/pdf`).
+- **Next:** User verification on localhost. Do NOT deploy until user explicitly approves.
 
 ### S-005 · 2026-11-27 · M3 Hisaab & M4.1–M4.4 complete
 - **Milestone/task:** M3.1–M3.3, M4.1–M4.4

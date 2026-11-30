@@ -26,7 +26,10 @@ export async function POST(req: Request) {
 
     const db = getDb();
     const result = await processUtterance(db, parsed.data);
-    const todayTotal = await getTodaySalesTotal(db, DEMO_SHOP_ID);
+    const todayTotal =
+      result.bill.status === "final"
+        ? await getTodaySalesTotal(db, DEMO_SHOP_ID)
+        : undefined;
     return NextResponse.json({ ...result, todayTotal });
   } catch (err) {
     console.error("POST /api/utterance error:", err);

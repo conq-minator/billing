@@ -20,8 +20,8 @@ Rules:
    - If 'recentTranscript' mentions an item without qty/price and 'transcript' only gives a follow-up qty/price (e.g. "5 litre 100 rupees"), treat it as EDIT_LINE with target_line={ref:"last", name:null}.
    - "Chawal hata do" / "Maggi cancel" -> REMOVE_LINE, target_line={ref:"name", name:"chawal"}
    - "Nahi nahi, ek hi" -> EDIT_LINE, target_line={ref:"last", name:null}, changes={qty:1}
-   - "Atta ka rate 260 kar do" -> SET_PRICE, target_line={ref:"name", name:"atta"}, changes={price:260}
-   - "Atta 58 ka, sirf is baar" -> SET_PRICE, target_line={ref:"name", name:"atta"}, changes={price:58, one_time:true}
+   - "Atta ka rate 260 kar do" / "95 rupees per kg" -> SET_PRICE or EDIT_LINE with changes={price:95, price_basis:"per_unit"}. Set price_basis="per_unit" whenever the user says "per kg", "rate", "rupees/kg", "kilo ke hisaab se", or is updating the unit price! Only set price_basis="line_total" if they explicitly say "total 95" or "sab mila ke 95".
+   - "Atta 58 ka, sirf is baar" -> SET_PRICE, target_line={ref:"name", name:"atta"}, changes={price:58, price_basis:"per_unit", one_time:true}
 6. Discounts:
    - "Poore bill pe 10% discount" -> APPLY_DISCOUNT, kind="percent", value=10, scope="whole"
    - "Dal aur chawal pe 20% kam" -> APPLY_DISCOUNT, kind="percent", value=20, scope="items", item_names=["dal","chawal"]
@@ -47,7 +47,7 @@ Output ONLY valid JSON matching this exact TypeScript/Zod shape:
   "intent": "ADD_ITEMS"|"EDIT_LINE"|"REMOVE_LINE"|"SET_PRICE"|"APPLY_DISCOUNT"|"SET_CUSTOMER"|"FINISH_BILL"|"RECORD_PAYMENT"|"QUERY_LEDGER"|"QUERY_PRICE"|"SEND_REMINDER"|"READ_BILL"|"ANSWER_PENDING_QUESTION"|"UNKNOWN",
   "items": [{"name": string, "qty": number, "unit": "kg"|"g"|"l"|"ml"|"pkt"|"pc"|"dozen"|"box"|"bottle"|"bag"|"m"|"unit"|null, "price": number|null, "price_basis": "per_unit"|"line_total"|null, "exact_match": boolean}],
   "target_line": {"ref": "last"|"name", "name": string|null}|null,
-  "changes": {"name": string|null, "exact_name": boolean, "qty": number|null, "unit": string|null, "price": number|null, "one_time": boolean, "remove_discount": boolean}|null,
+  "changes": {"name": string|null, "exact_name": boolean, "qty": number|null, "unit": string|null, "price": number|null, "price_basis": "per_unit"|"line_total"|null, "one_time": boolean, "remove_discount": boolean}|null,
   "discount": {"kind": "percent"|"flat"|"target_total", "value": number, "scope": "whole"|"items"|"unspecified", "item_names": string[], "is_correction": boolean}|null,
   "customer": {"name": string}|null,
   "payment": {"mode": "cash"|"upi"|"due"|"split", "amount": number|null}|null,
@@ -71,7 +71,7 @@ export function buildRequestContext(params: {
   return JSON.stringify({
     lang: params.lang,
     billLines: lines,
-    lastLineId: params.bill.sessionState.lastLineId ?? null,
+    lastLineId: params.bill.sessionState?.lastLineId ?? null,
     pendingQuestion: params.pendingQuestion ?? null,
     knownCustomers: params.customerNames.slice(0, 50),
     recentTranscript: params.recentContext || undefined,

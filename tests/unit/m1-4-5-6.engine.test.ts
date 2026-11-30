@@ -354,4 +354,36 @@ describe("M1 Engine acceptance tests", () => {
     expect(r2.bill.lines[0].rate).toBe(5200);
     expect(r2.bill.total).toBe(26000);
   });
+
+  it("EDIT_LINE / SET_PRICE with price_basis: per_unit updates unit rate instead of total", () => {
+    const ctx = makeCtx();
+    const r1 = apply(
+      baseIntent({
+        intent: "ADD_ITEMS",
+        items: [{ name: "Atta", qty: 2, unit: "kg", price: null, price_basis: null }],
+      }),
+      ctx
+    );
+    expect(r1.bill.lines[0].rate).toBe(5200);
+    expect(r1.bill.total).toBe(10400);
+
+    const r2 = apply(
+      baseIntent({
+        intent: "EDIT_LINE",
+        target_line: { ref: "last", name: null },
+        changes: {
+          qty: null,
+          unit: null,
+          price: 95,
+          price_basis: "per_unit",
+          one_time: false,
+          remove_discount: false,
+        },
+      }),
+      makeCtx(r1.bill)
+    );
+    expect(r2.bill.lines[0].qty).toBe(2);
+    expect(r2.bill.lines[0].rate).toBe(9500);
+    expect(r2.bill.total).toBe(19000);
+  });
 });

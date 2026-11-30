@@ -1,6 +1,10 @@
+import * as React from "react";
 import { describe, expect, it } from "vitest";
+import { renderBillPdfBuffer } from "@/bill/pdf";
 import { buildUpiUri } from "@/bill/upi";
 import { toBillViewModel } from "@/bill/viewModel";
+
+(globalThis as Record<string, unknown>).React = React;
 import { apply } from "@/engine/apply";
 import type { Bill, EngineContext, ItemRecord } from "@/engine/types";
 import type { Intent } from "@/router/intent.schema";
@@ -43,7 +47,7 @@ describe("M2.4 & M2.5 UPI URI and BillViewModel", () => {
     );
   });
 
-  it("produces view-model matching PRD §9 ₹623.00 sample", () => {
+  it("produces view-model matching PRD §9 ₹623.00 sample and renders PDF with line discounts", async () => {
     const catalogue: ItemRecord[] = [
       { id: "1", shopId: "s1", name: "Aashirvaad Atta", nameNorm: "atta", aliases: ["atta"], defaultUnit: "kg", pricePerUnit: 5200, priceSource: "owner_spoken", timesUsed: 1, lastUpdated: new Date() },
       { id: "2", shopId: "s1", name: "Toor Dal", nameNorm: "dal", aliases: ["dal"], defaultUnit: "kg", pricePerUnit: 16000, priceSource: "owner_spoken", timesUsed: 1, lastUpdated: new Date() },
@@ -84,9 +88,16 @@ describe("M2.4 & M2.5 UPI URI and BillViewModel", () => {
     }), { ...ctx, bill: r2.bill });
 
     const vm = toBillViewModel(r3.bill, SHOP, "hi");
+    expect(vm.lines[1].discountLabel).toBe("Disc (10%)");
+    expect(vm.lines[1].discountText).toBe("-16.00");
+    expect(vm.itemDiscountTotalText).toBe("-16.00");
     expect(vm.subtotalText).toBe("656.00");
     expect(vm.billDiscountText).toBe("-32.80");
     expect(vm.roundOffText).toBe("-0.20");
     expect(vm.totalText).toBe("₹623.00");
+
+    const pdf = await renderBillPdfBuffer(vm, "");
+    expect(pdf.length).toBeGreaterThan(500);
+    expect(pdf.subarray(0, 4).toString()).toBe("%PDF");
   });
 });

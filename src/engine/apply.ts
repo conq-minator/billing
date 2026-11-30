@@ -276,7 +276,7 @@ export function apply(intent: Intent, ctx: EngineContext): EngineResult {
         isNewItem: isSwappedNewItem,
         billId: bill.id,
         spokenPriceRupees: changes.price,
-        spokenBasis: null,
+        spokenBasis: changes.price_basis ?? null,
         oneTime,
       });
       effects.push(...filled.effects);

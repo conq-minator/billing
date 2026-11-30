@@ -338,24 +338,34 @@ export const useBillStore = create<BillState>((set, get) => ({
   },
 
   newBill: async (opts?: { keepFeedback?: boolean }) => {
-    try {
-      const res = await fetch("/api/bills", { method: "POST" });
-      if (!res.ok) throw new Error("Failed to create bill");
-      const data = await res.json();
-      if (typeof window !== "undefined" && window.location.search.includes("billId=")) {
-        window.history.replaceState(null, "", "/");
+    let attempt = 0;
+    while (attempt < 2) {
+      try {
+        const res = await fetch("/api/bills", { method: "POST" });
+        if (!res.ok) throw new Error("Failed to create bill");
+        const data = await res.json();
+        if (typeof window !== "undefined" && window.location.search.includes("billId=")) {
+          window.history.replaceState(null, "", "/");
+        }
+        set((state) => ({
+          bill: data.bill,
+          pendingQuestion: null,
+          clarify: null,
+          readbackText: opts?.keepFeedback ? state.readbackText : null,
+          finalTranscript: opts?.keepFeedback ? state.finalTranscript : "",
+          partialTranscript: "",
+          clientSeq: 0,
+        }));
+        return;
+      } catch (err) {
+        attempt++;
+        if (attempt >= 2) {
+          console.error("newBill error:", err);
+          set({ toast: "Could not start new bill. Tap New Bill to retry." });
+        } else {
+          await new Promise((r) => setTimeout(r, 400));
+        }
       }
-      set((state) => ({
-        bill: data.bill,
-        pendingQuestion: null,
-        clarify: null,
-        readbackText: opts?.keepFeedback ? state.readbackText : null,
-        finalTranscript: opts?.keepFeedback ? state.finalTranscript : "",
-        partialTranscript: "",
-        clientSeq: 0,
-      }));
-    } catch {
-      set({ toast: "Could not start new bill" });
     }
   },
 }));

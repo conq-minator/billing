@@ -22,8 +22,10 @@ export type BillViewModel = {
     qtyText: string;
     rateText: string;
     amountText: string;
+    discountLabel: string | null;
     discountText: string | null;
   }>;
+  itemDiscountTotalText: string | null;
   subtotalText: string;
   billDiscountLabel: string | null;
   billDiscountText: string | null;
@@ -47,18 +49,30 @@ export function toBillViewModel(
   lang: Lang = "hi"
 ): BillViewModel {
   const billNoFormatted = String(bill.billNo).padStart(BILL_NO_PAD_LENGTH, "0");
-  const lines = bill.lines.map((l) => ({
-    lineNo: l.lineNo,
-    name: l.nameSnapshot,
-    qtyText: `${formatQty(l.qty)} ${l.unit}`,
-    rateText:
-      l.rate !== null ? `${paiseToDecimalString(l.rate).replace(/\.00$/, "")}/${l.unit}` : "—",
-    amountText: l.rate !== null ? paiseToDecimalString(l.amount) : "—",
-    discountText:
-      l.lineDiscountAmount > 0
-        ? `-${paiseToDecimalString(l.lineDiscountAmount)}`
-        : null,
-  }));
+  const lines = bill.lines.map((l) => {
+    let discountLabel: string | null = null;
+    if (l.lineDiscountAmount > 0) {
+      discountLabel =
+        l.lineDiscountType === "percent" && l.lineDiscountValue !== null
+          ? `Disc (${l.lineDiscountValue}%)`
+          : "Disc";
+    }
+    return {
+      lineNo: l.lineNo,
+      name: l.nameSnapshot,
+      qtyText: `${formatQty(l.qty)} ${l.unit}`,
+      rateText:
+        l.rate !== null
+          ? `${paiseToDecimalString(l.rate).replace(/\.00$/, "")}/${l.unit}`
+          : "—",
+      amountText: l.rate !== null ? paiseToDecimalString(l.amount) : "—",
+      discountLabel,
+      discountText:
+        l.lineDiscountAmount > 0
+          ? `-${paiseToDecimalString(l.lineDiscountAmount)}`
+          : null,
+    };
+  });
 
   let billDiscountLabel: string | null = null;
   if (bill.billDiscountType === "percent" && bill.billDiscountValue !== null) {
@@ -85,6 +99,10 @@ export function toBillViewModel(
     customerName: bill.customerName ?? (lang === "bn" ? "ওয়াক-ইন" : "Walk-in"),
     status: bill.status,
     lines,
+    itemDiscountTotalText:
+      bill.itemDiscountTotal > 0
+        ? `-${paiseToDecimalString(bill.itemDiscountTotal)}`
+        : null,
     subtotalText: paiseToDecimalString(bill.subtotal),
     billDiscountLabel,
     billDiscountText:

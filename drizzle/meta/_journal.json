@@ -8,6 +8,13 @@
       "when": 1795794945596,
       "tag": "0000_salty_roughhouse",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796044110095,
+      "tag": "0001_cold_lockjaw",
+      "breakpoints": true
     }
   ]
 }

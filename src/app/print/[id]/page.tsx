@@ -46,15 +46,28 @@ export default async function PrintBillPage(props: {
         <tbody>
           {vm.lines.map((l) => (
             <tr key={l.lineNo}>
-              <td className="pr-1">{l.name}</td>
-              <td className="text-right whitespace-nowrap">{l.qtyText}</td>
-              <td className="text-right whitespace-nowrap">{l.amountText}</td>
+              <td className="pr-1">
+                <div>{l.name}</div>
+                {l.discountText && (
+                  <div className="text-[9px] italic">
+                    {l.discountLabel ?? "Disc"}: {l.discountText}
+                  </div>
+                )}
+              </td>
+              <td className="text-right whitespace-nowrap align-top">{l.qtyText}</td>
+              <td className="text-right whitespace-nowrap align-top">{l.amountText}</td>
             </tr>
           ))}
         </tbody>
       </table>
 
       <div className="mt-2 border-t border-dashed border-black pt-1 space-y-0.5 text-[10px]">
+        {vm.itemDiscountTotalText && (
+          <div className="flex justify-between">
+            <span>Item discounts</span>
+            <span>{vm.itemDiscountTotalText}</span>
+          </div>
+        )}
         <div className="flex justify-between">
           <span>Subtotal</span>
           <span>{vm.subtotalText}</span>

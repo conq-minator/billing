@@ -31,7 +31,7 @@ export async function POST(req: Request) {
       if (!env.GROQ_API_KEY) return null;
       try {
         const upstream = new FormData();
-        upstream.append("file", file, "audio.webm");
+        upstream.append("file", file, isWav ? "audio.wav" : "audio.webm");
         upstream.append("model", env.GROQ_STT_MODEL || "whisper-large-v3-turbo");
         upstream.append(
           "prompt",
@@ -46,6 +46,7 @@ export async function POST(req: Request) {
               Authorization: `Bearer ${env.GROQ_API_KEY}`,
             },
             body: upstream,
+            signal: AbortSignal.timeout(4000),
           }
         );
 
@@ -81,13 +82,20 @@ export async function POST(req: Request) {
       const candidateModels = [
         env.GEMINI_STT_MODEL,
         "gemini-3.5-transcribe",
-        "gemini-3.1-flash-lite",
+        "gemini-3.5-flash-lite",
         "gemini-3.5-flash",
-      ];
-      const modelsToTry = [...new Set(candidateModels.filter(Boolean))];
+      ].filter(Boolean);
+      const modelsToTry = [
+        ...new Set([
+          ...(env.GEMINI_STT_MODEL ? [env.GEMINI_STT_MODEL] : []),
+          "gemini-3.5-transcribe",
+          "gemini-3.5-flash-lite",
+          "gemini-3.5-flash",
+        ]),
+      ].slice(0, 2);
 
       let lastErrorMsg = "";
-      for (const key of geminiKeys) {
+      for (const key of geminiKeys.slice(0, 2)) {
         for (const model of modelsToTry) {
           try {
             const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
@@ -97,6 +105,7 @@ export async function POST(req: Request) {
             const res = await fetch(url, {
               method: "POST",
               headers: { "Content-Type": "application/json" },
+              signal: AbortSignal.timeout(4000),
               body: JSON.stringify({
                 contents: [
                   {
@@ -109,7 +118,9 @@ export async function POST(req: Request) {
                     ],
                   },
                 ],
-                generationConfig: { temperature: 0 },
+                generationConfig: {
+                  temperature: 0,
+                },
               }),
             });
 

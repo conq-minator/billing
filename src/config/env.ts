@@ -188,14 +188,15 @@ export function getEnv(): RuntimeConfig {
 
 export function getGeminiApiKeys(): string[] {
   const env = getEnv();
-  const keys = [
+  const raw = [
     env.GEMINI_API_KEY,
     process.env.GEMINI_API_KEY_2,
     process.env.GEMINI_API_KEY_3,
-    ...(env.GEMINI_API_KEY?.includes(",") ? env.GEMINI_API_KEY.split(",") : []),
-  ]
+  ];
+  const keys = raw
+    .flatMap((k) => (k ? k.split(",") : []))
     .map((k) => k?.trim())
-    .filter((k): k is string => Boolean(k && k.length > 5));
+    .filter((k): k is string => Boolean(k && k.length > 5 && !k.includes(",")));
   return [...new Set(keys)];
 }
 

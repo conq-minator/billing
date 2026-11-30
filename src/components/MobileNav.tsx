@@ -12,11 +12,11 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 
 const NAV_ITEMS = [
-  { href: "/", label: "Counter", icon: Mic },
+  { href: "/app", label: "Counter", icon: Mic },
+  { href: "/bills", label: "Bills", icon: FileText },
   { href: "/hisaab", label: "Hisaab", icon: BarChart3 },
   { href: "/items", label: "Items", icon: Package },
   { href: "/customers", label: "Customers", icon: Users },
-  { href: "/bills", label: "Bills", icon: FileText },
   { href: "/settings", label: "Settings", icon: Settings },
 ];
 

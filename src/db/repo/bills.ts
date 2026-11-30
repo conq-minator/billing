@@ -117,10 +117,32 @@ export async function createOpenBill(
   shopId: string = DEMO_SHOP_ID
 ): Promise<Bill> {
   return db.transaction(async (tx) => {
-    const [s] = await tx.select().from(shop).where(eq(shop.id, shopId));
-    if (!s) throw new Error("Shop not found");
+    let [s] = await tx.select().from(shop).where(eq(shop.id, shopId));
+    if (!s) {
+      const [inserted] = await tx
+        .insert(shop)
+        .values({
+          id: shopId,
+          name: "Kirana Store",
+          upiVpa: "kirana@upi",
+          nextBillNo: 1,
+        })
+        .onConflictDoNothing()
+        .returning();
+      const [found] = await tx.select().from(shop).where(eq(shop.id, shopId));
+      s = inserted || found;
+      if (!s) throw new Error("Shop not found");
+    }
 
-    const billNo = s.nextBillNo;
+    // Determine the next non-colliding bill number (prevents unique constraint violations)
+    const [maxBill] = await tx
+      .select({ maxNo: sql<number>`COALESCE(MAX(${bills.billNo}), 0)` })
+      .from(bills)
+      .where(eq(bills.shopId, shopId));
+
+    const maxNo = Number(maxBill?.maxNo ?? 0);
+    const billNo = Math.max(Number(s.nextBillNo ?? 1), maxNo + 1);
+
     await tx
       .update(shop)
       .set({ nextBillNo: billNo + 1 })
@@ -184,6 +206,21 @@ export async function loadBillById(
   return mapDbBillToEngine(row, lineRows, customerName);
 }
 
+interface ShopStaticContext {
+  catalogue: ItemRecord[];
+  customers: CustomerRecord[];
+  prefs: PreferencesRecord;
+  cachedAt: number;
+}
+
+const shopContextCache = new Map<string, ShopStaticContext>();
+const CONTEXT_CACHE_TTL_MS = 60_000;
+
+export function invalidateShopContextCache(shopId?: string) {
+  if (shopId) shopContextCache.delete(shopId);
+  else shopContextCache.clear();
+}
+
 export async function loadEngineContext(
   db: AppDb,
   billId: string,
@@ -193,41 +230,60 @@ export async function loadEngineContext(
   const bill = await loadBillById(db, billId);
   if (!bill) return null;
 
-  const [itemRows, customerRows, prefRows] = await Promise.all([
-    db.select().from(items).where(eq(items.shopId, bill.shopId)),
-    db.select().from(customers).where(eq(customers.shopId, bill.shopId)),
-    db.select().from(preferences).where(eq(preferences.shopId, bill.shopId)),
-  ]);
+  const cached = shopContextCache.get(bill.shopId);
+  const nowMs = Date.now();
+  let catalogue: ItemRecord[];
+  let customerList: CustomerRecord[];
+  let prefs: PreferencesRecord;
 
-  const catalogue: ItemRecord[] = itemRows.map((it) => ({
-    id: it.id,
-    shopId: it.shopId,
-    name: it.name,
-    nameNorm: it.nameNorm,
-    aliases: it.aliases ?? [],
-    defaultUnit: it.defaultUnit as UnitType,
-    pricePerUnit: it.pricePerUnit,
-    priceSource: it.priceSource as PriceSource | null,
-    timesUsed: it.timesUsed,
-    lastUpdated: it.lastUpdated,
-  }));
+  if (cached && nowMs - cached.cachedAt < CONTEXT_CACHE_TTL_MS) {
+    catalogue = cached.catalogue;
+    customerList = cached.customers;
+    prefs = cached.prefs;
+  } else {
+    const [itemRows, customerRows, prefRows] = await Promise.all([
+      db.select().from(items).where(eq(items.shopId, bill.shopId)),
+      db.select().from(customers).where(eq(customers.shopId, bill.shopId)),
+      db.select().from(preferences).where(eq(preferences.shopId, bill.shopId)),
+    ]);
 
-  const customerList: CustomerRecord[] = customerRows.map((c) => ({
-    id: c.id,
-    shopId: c.shopId,
-    name: c.name,
-    nameNorm: c.nameNorm,
-    phone: c.phone,
-    balanceDue: c.balanceDue,
-  }));
+    catalogue = itemRows.map((it) => ({
+      id: it.id,
+      shopId: it.shopId,
+      name: it.name,
+      nameNorm: it.nameNorm,
+      aliases: it.aliases ?? [],
+      defaultUnit: it.defaultUnit as UnitType,
+      pricePerUnit: it.pricePerUnit,
+      priceSource: it.priceSource as PriceSource | null,
+      timesUsed: it.timesUsed,
+      lastUpdated: it.lastUpdated,
+    }));
 
-  const prefRow = prefRows[0];
-  const prefs: PreferencesRecord = {
-    shopId: bill.shopId,
-    discountScopeHistory: prefRow?.discountScopeHistory ?? [],
-    discountScopeLearned:
-      (prefRow?.discountScopeLearned as "whole" | "items" | null) ?? null,
-  };
+    customerList = customerRows.map((c) => ({
+      id: c.id,
+      shopId: c.shopId,
+      name: c.name,
+      nameNorm: c.nameNorm,
+      phone: c.phone,
+      balanceDue: c.balanceDue,
+    }));
+
+    const prefRow = prefRows[0];
+    prefs = {
+      shopId: bill.shopId,
+      discountScopeHistory: prefRow?.discountScopeHistory ?? [],
+      discountScopeLearned:
+        (prefRow?.discountScopeLearned as "whole" | "items" | null) ?? null,
+    };
+
+    shopContextCache.set(bill.shopId, {
+      catalogue,
+      customers: customerList,
+      prefs,
+      cachedAt: nowMs,
+    });
+  }
 
   return {
     bill,
@@ -246,8 +302,10 @@ export async function persistEngineResult(
   effects: Effect[],
   nextClientSeq?: number
 ): Promise<void> {
+  let hasCatalogOrPrefChanges = false;
   for (const eff of effects) {
     if (eff.type === "upsertItem") {
+      hasCatalogOrPrefChanges = true;
       const existing = await db
         .select({ id: items.id })
         .from(items)
@@ -377,6 +435,10 @@ export async function persistEngineResult(
       version: bill.version,
       snapshot: bill as unknown as Record<string, unknown>,
     });
+  }
+
+  if (hasCatalogOrPrefChanges) {
+    invalidateShopContextCache(bill.shopId);
   }
 }
 

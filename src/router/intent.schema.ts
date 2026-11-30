@@ -82,6 +82,7 @@ export const IntentSchema = z.object({
       qty: z.number().positive().nullish().default(null),
       unit: Unit.nullish().default(null),
       price: z.number().nonnegative().nullish().default(null),
+      price_basis: z.enum(["per_unit", "line_total"]).nullish(),
       one_time: z.boolean().default(false),
       remove_discount: z.boolean().default(false),
     })

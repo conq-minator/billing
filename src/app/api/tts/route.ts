@@ -43,16 +43,15 @@ export async function POST(req: Request) {
     const geminiKeys = getGeminiApiKeys();
     if (geminiKeys.length > 0) {
       const candidateModels = [
-        env.GEMINI_TTS_MODEL,
-        "gemini-2.5-flash-preview-tts",
-        "gemini-3.8-flash-lite-tts",
-        "gemini-3.1-flash-tts-preview",
         "gemini-3.8-flash-tts",
+        env.GEMINI_TTS_MODEL && !env.GEMINI_TTS_MODEL.includes("2.5")
+          ? env.GEMINI_TTS_MODEL
+          : "gemini-3.8-flash-lite-tts",
       ].filter(Boolean);
-      const uniqueModels = [...new Set(candidateModels)];
+      const uniqueModels = [...new Set(candidateModels)].slice(0, 2);
       const now = Date.now();
 
-      for (const key of geminiKeys) {
+      for (const key of geminiKeys.slice(0, 2)) {
         for (const model of uniqueModels) {
           const cooldownKey = `${key.slice(-6)}_${model}`;
           const until = ttsCooldownUntil.get(cooldownKey) ?? 0;
@@ -66,6 +65,7 @@ export async function POST(req: Request) {
             const res = await fetch(url, {
               method: "POST",
               headers: { "Content-Type": "application/json" },
+              signal: AbortSignal.timeout(6000),
               body: JSON.stringify({
                 contents: [{ role: "user", parts: [{ text: parsed.data.text }] }],
                 generationConfig: {
@@ -83,7 +83,7 @@ export async function POST(req: Request) {
               const errBody = await res.text();
               console.warn(`Gemini TTS model ${model} failed (${res.status}): ${errBody.slice(0, 150)}`);
               if (res.status === 429) {
-                ttsCooldownUntil.set(cooldownKey, now + 15 * 1000);
+                ttsCooldownUntil.set(cooldownKey, now + 60 * 1000);
               }
               continue;
             }

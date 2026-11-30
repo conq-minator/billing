@@ -23,7 +23,16 @@ export async function GET(
 
     const vm = toBillViewModel(bill, shopRow, "hi");
     const qrDataUrl = await generateQrDataUrl(vm.upiUri);
-    const height = Math.max(460, 290 + vm.lines.length * 30);
+    const discountLineCount = vm.lines.filter((l) => Boolean(l.discountText)).length;
+    const extraSummaryRows =
+      1 +
+      (vm.itemDiscountTotalText ? 1 : 0) +
+      (vm.billDiscountText ? 1 : 0) +
+      (vm.roundOffText ? 1 : 0);
+    const height = Math.max(
+      460,
+      300 + vm.lines.length * 32 + discountLineCount * 20 + extraSummaryRows * 22
+    );
 
     return new ImageResponse(
       (
@@ -67,22 +76,77 @@ export async function GET(
               key={l.lineNo}
               style={{
                 display: "flex",
-                justifyContent: "space-between",
+                flexDirection: "column",
                 padding: "4px 0",
-                fontSize: "15px",
               }}
             >
-              <span>{`${l.lineNo}. ${l.name} (${l.qtyText})`}</span>
-              <span style={{ fontWeight: 600 }}>{l.amountText}</span>
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  fontSize: "15px",
+                }}
+              >
+                <span>{`${l.lineNo}. ${l.name} (${l.qtyText})`}</span>
+                <span style={{ fontWeight: 600 }}>{l.amountText}</span>
+              </div>
+              {l.discountText ? (
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "flex-end",
+                    fontSize: "12px",
+                    color: "#15803d",
+                  }}
+                >
+                  <span>{`${l.discountLabel ?? "Disc"}: ${l.discountText}`}</span>
+                </div>
+              ) : null}
             </div>
           ))}
 
           <div
             style={{
               display: "flex",
+              flexDirection: "column",
+              borderTop: "1px solid #d6d3d1",
+              marginTop: "10px",
+              paddingTop: "8px",
+              fontSize: "13px",
+              color: "#57534e",
+              gap: "4px",
+            }}
+          >
+            {vm.itemDiscountTotalText ? (
+              <div style={{ display: "flex", justifyContent: "space-between", color: "#15803d" }}>
+                <span>Item discounts</span>
+                <span>{vm.itemDiscountTotalText}</span>
+              </div>
+            ) : null}
+            <div style={{ display: "flex", justifyContent: "space-between" }}>
+              <span>Subtotal</span>
+              <span>{vm.subtotalText}</span>
+            </div>
+            {vm.billDiscountText ? (
+              <div style={{ display: "flex", justifyContent: "space-between", color: "#15803d" }}>
+                <span>{vm.billDiscountLabel ?? "Bill discount"}</span>
+                <span>{vm.billDiscountText}</span>
+              </div>
+            ) : null}
+            {vm.roundOffText ? (
+              <div style={{ display: "flex", justifyContent: "space-between" }}>
+                <span>Round off</span>
+                <span>{vm.roundOffText}</span>
+              </div>
+            ) : null}
+          </div>
+
+          <div
+            style={{
+              display: "flex",
               justifyContent: "space-between",
               borderTop: "2px solid #1c1917",
-              marginTop: "14px",
+              marginTop: "8px",
               paddingTop: "10px",
               fontSize: "22px",
               fontWeight: 800,

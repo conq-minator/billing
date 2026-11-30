@@ -54,14 +54,25 @@ export default async function PublicBillPage(props: {
                   {l.qtyText} × {l.rateText}
                 </div>
               </div>
-              <div className="font-semibold tabular-nums text-stone-900">
-                {l.amountText}
+              <div className="text-right tabular-nums">
+                <div className="font-semibold text-stone-900">{l.amountText}</div>
+                {l.discountText && (
+                  <div className="text-xs text-emerald-700">
+                    {l.discountLabel ?? "Disc"}: {l.discountText}
+                  </div>
+                )}
               </div>
             </li>
           ))}
         </ul>
 
         <div className="mt-4 space-y-1 border-t border-stone-200 pt-3 text-sm">
+          {vm.itemDiscountTotalText && (
+            <div className="flex justify-between text-emerald-700">
+              <span>Item discounts</span>
+              <span className="tabular-nums">{vm.itemDiscountTotalText}</span>
+            </div>
+          )}
           <div className="flex justify-between text-stone-600">
             <span>Subtotal</span>
             <span className="tabular-nums">{vm.subtotalText}</span>

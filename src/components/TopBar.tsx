@@ -12,11 +12,11 @@ export function TopBar() {
   const pathname = usePathname();
 
   const navLinks = [
-    { href: "/", label: dict.nav.counter },
+    { href: "/app", label: dict.nav.counter },
+    { href: "/bills", label: dict.nav.bills },
     { href: "/hisaab", label: dict.nav.hisaab },
     { href: "/items", label: dict.nav.items },
     { href: "/customers", label: dict.nav.customers },
-    { href: "/bills", label: dict.nav.bills },
     { href: "/settings", label: dict.nav.settings },
   ];
 
@@ -26,12 +26,20 @@ export function TopBar() {
         <div className="flex min-w-0 items-center gap-4">
           <div className="min-w-0">
             <Link
-              href="/"
-              className="block truncate text-base font-bold text-stone-900 hover:text-orange-600 transition"
+              href="/app"
+              className="inline-flex items-center gap-0.5 text-lg font-black tracking-tight text-stone-900 hover:text-orange-600 transition"
+              title="Quote — Voice-First Billing"
             >
-              {shop?.name ?? dict.appName}
+              <span className="text-orange-600 font-serif text-2xl font-black select-none leading-none">“</span>
+              <span className="text-lg font-black tracking-tight text-stone-900">Quote</span>
+              <span className="text-orange-600 font-serif text-2xl font-black select-none leading-none">”</span>
             </Link>
             <div className="text-xs text-stone-500">
+              {shop?.name && (
+                <span className="font-semibold text-stone-700 mr-1.5 truncate">
+                  {shop.name} ·
+                </span>
+              )}
               {dict.counter.todayTotal}:{" "}
               <strong className="text-stone-900 tabular-nums">
                 {formatInrCompact(todayTotal)}

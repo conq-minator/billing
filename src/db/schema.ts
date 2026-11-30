@@ -162,9 +162,7 @@ export const billLines = pgTable("bill_lines", {
     .notNull()
     .references(() => bills.id, { onDelete: "cascade" }),
   lineNo: integer("line_no").notNull(),
-  itemId: uuid("item_id")
-    .notNull()
-    .references(() => items.id),
+  itemId: uuid("item_id").notNull(),
   nameSnapshot: text("name_snapshot").notNull(),
   qty: numeric("qty", { precision: 12, scale: 3 }).notNull(),
   unit: text("unit").notNull(),

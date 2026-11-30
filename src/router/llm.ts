@@ -79,16 +79,18 @@ async function parseWithGemini(
     : getGeminiApiKeys();
 
   const modelsToTry = [
-    model,
+    model && !model.includes("2.5") ? model : "gemini-3.5-flash-lite",
     "gemini-3.5-flash-lite",
+    "gemini-flash-lite-latest",
     "gemini-3.5-flash",
-    "gemini-3.1-flash-lite",
+    "gemini-flash-latest",
   ].filter(Boolean);
   const uniqueModels = [...new Set(modelsToTry)];
 
   let lastError: Error | null = null;
-  for (const apiKey of allKeys) {
-    for (const candidateModel of uniqueModels) {
+  const keysToTry = allKeys.slice(0, 2);
+  for (const apiKey of keysToTry) {
+    for (const candidateModel of uniqueModels.slice(0, 3)) {
       try {
         const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
           candidateModel
@@ -97,7 +99,7 @@ async function parseWithGemini(
         const res = await fetch(url, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          signal: AbortSignal.timeout(LLM_TIMEOUT_MS),
+          signal: AbortSignal.timeout(5000),
           body: JSON.stringify({
             systemInstruction: {
               parts: [{ text: STATIC_SYSTEM_PROMPT }],
@@ -117,11 +119,13 @@ async function parseWithGemini(
         });
 
         if (!res.ok) {
+          const errText = await res.text();
+          console.warn(`Gemini API error ${res.status}:`, errText);
           if (res.status === 429) {
-            console.warn(`Gemini LLM key rate-limited (${res.status}), trying next key...`);
-            break; // Try next API key
+            console.warn(`Gemini LLM model ${candidateModel} rate-limited (${res.status}), trying next model...`);
+            continue;
           }
-          throw new Error(`Gemini API ${res.status}`);
+          continue;
         }
 
         const data = (await res.json()) as {
@@ -323,16 +327,20 @@ export async function parseAudioTurnWithGemini(params: {
   });
 
   const modelsToTry = [
-    env.GEMINI_MODEL,
+    env.GEMINI_MODEL && !env.GEMINI_MODEL.includes("2.5")
+      ? env.GEMINI_MODEL
+      : "gemini-3.5-flash-lite",
     "gemini-3.5-flash-lite",
+    "gemini-flash-lite-latest",
     "gemini-3.5-flash",
-    "gemini-3.1-flash-lite",
+    "gemini-flash-latest",
   ].filter(Boolean);
   const uniqueModels = [...new Set(modelsToTry)];
 
   let lastError: Error | null = null;
-  for (const apiKey of geminiKeys) {
-    for (const candidateModel of uniqueModels) {
+  const keysToTry = geminiKeys.slice(0, 2);
+  for (const apiKey of keysToTry) {
+    for (const candidateModel of uniqueModels.slice(0, 3)) {
       try {
         const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
           candidateModel
@@ -341,7 +349,7 @@ export async function parseAudioTurnWithGemini(params: {
         const res = await fetch(url, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          signal: AbortSignal.timeout(LLM_TIMEOUT_MS),
+          signal: AbortSignal.timeout(8000),
           body: JSON.stringify({
             systemInstruction: {
               parts: [{ text: MULTIMODAL_VOICE_PROMPT }],
@@ -369,11 +377,13 @@ export async function parseAudioTurnWithGemini(params: {
         });
 
         if (!res.ok) {
+          const errText = await res.text();
+          console.warn(`Gemini audio-turn model ${candidateModel} failed (${res.status}):`, errText.slice(0, 120));
           if (res.status === 429) {
-            console.warn(`Gemini audio-turn key rate-limited (${res.status}), trying next key...`);
-            break; // Try next key
+            console.warn(`Gemini audio-turn model rate-limited (429), trying fallback model...`);
+            continue;
           }
-          throw new Error(`Gemini multimodal API ${res.status}`);
+          continue;
         }
 
         const data = (await res.json()) as {

@@ -1,7 +1,8 @@
-import { asc, eq } from "drizzle-orm";
+import { asc, eq, sql } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getDb } from "@/db/client";
+import { invalidateShopContextCache } from "@/db/repo/bills";
 import { items, priceHistory } from "@/db/schema";
 import { DEMO_SHOP_ID } from "@/db/seed";
 import { normalizeItemName } from "@/engine/normalize";
@@ -80,6 +81,7 @@ export async function POST(req: Request) {
       });
     }
 
+    invalidateShopContextCache(DEMO_SHOP_ID);
     return NextResponse.json({ item: created }, { status: 201 });
   } catch (err) {
     console.error("POST /api/items error:", err);
@@ -131,6 +133,7 @@ export async function PUT(req: Request) {
       });
     }
 
+    invalidateShopContextCache(DEMO_SHOP_ID);
     return NextResponse.json({ item: updated });
   } catch (err) {
     console.error("PUT /api/items error:", err);
@@ -150,12 +153,29 @@ export async function DELETE(req: Request) {
     const { id } = parsed.data;
     // Delete associated price history first if any
     await db.delete(priceHistory).where(eq(priceHistory.itemId, id));
-    const [deleted] = await db.delete(items).where(eq(items.id, id)).returning();
+
+    let deleted: typeof items.$inferSelect | undefined;
+    try {
+      [deleted] = await db.delete(items).where(eq(items.id, id)).returning();
+    } catch (delErr: unknown) {
+      const msg = delErr instanceof Error ? delErr.message : String(delErr);
+      const code = (delErr as { code?: string })?.code;
+      if (code === "23503" || msg.includes("bill_lines_item_id_items_id_fk")) {
+        // Detach historical FK if unmigrated DB still enforces RESTRICT, preserving existing bill lines
+        await db.execute(
+          sql`ALTER TABLE "bill_lines" DROP CONSTRAINT IF EXISTS "bill_lines_item_id_items_id_fk"`
+        );
+        [deleted] = await db.delete(items).where(eq(items.id, id)).returning();
+      } else {
+        throw delErr;
+      }
+    }
 
     if (!deleted) {
       return NextResponse.json({ error: "Item not found" }, { status: 404 });
     }
 
+    invalidateShopContextCache(DEMO_SHOP_ID);
     return NextResponse.json({ success: true, item: deleted });
   } catch (err) {
     console.error("DELETE /api/items error:", err);

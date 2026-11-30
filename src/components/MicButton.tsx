@@ -11,11 +11,7 @@ import { isTtsSpeaking, prewarmTts, speakReadback } from "@/voice/tts";
 import { blobToWav16k } from "@/voice/wavEncode";
 
 export type MicMode = "call" | "tap" | "hold";
-type CallPhase = "off" | "standby" | "active";
-
-// Tolerates common Indian-English ASR variants of "Quote" ("code", "coat", "kote")
-const WAKE_WORD_RE =
-  /\b(?:hey\s+|ok\s+|boli\s+)?(quote|code|coat|kote|koat|kyote|start)\b/i;
+type CallPhase = "off" | "active";
 
 function getSupportedMimeType(): string {
   if (typeof MediaRecorder === "undefined" || !MediaRecorder.isTypeSupported) {
@@ -55,7 +51,6 @@ export function MicButton({
     defaultSttProvider === "replay" ? "tap" : "call"
   );
   const [callPhase, setCallPhase] = useState<CallPhase>("off");
-  const [requireWakeWord, setRequireWakeWord] = useState(false);
   const [isHearingVoice, setIsHearingVoice] = useState(false);
 
   // Refs for single-shot Tap / Hold mode
@@ -69,22 +64,16 @@ export function MicButton({
 
   // Refs for Conversational Voice Call VAD loop
   const callRunningRef = useRef<boolean>(false);
-  const callAwakeRef = useRef<boolean>(false);
   const callStreamRef = useRef<MediaStream | null>(null);
   const callAudioCtxRef = useRef<AudioContext | null>(null);
   const callRecorderRef = useRef<MediaRecorder | null>(null);
   const callVadTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const rollingContextRef = useRef<string>("");
   const langRef = useRef(lang);
-  const requireWakeRef = useRef(requireWakeWord);
 
   useEffect(() => {
     langRef.current = lang;
   }, [lang]);
-
-  useEffect(() => {
-    requireWakeRef.current = requireWakeWord;
-  }, [requireWakeWord]);
 
   useEffect(() => {
     setOnReadback((text, rLang) => {
@@ -96,7 +85,6 @@ export function MicButton({
 
   const stopCallMode = useCallback(() => {
     callRunningRef.current = false;
-    callAwakeRef.current = false;
     setCallPhase("off");
     setIsHearingVoice(false);
     rollingContextRef.current = "";
@@ -143,45 +131,7 @@ export function MicButton({
       const wavBlob = await blobToWav16k(rawBlob);
       if (!callRunningRef.current) return;
 
-      // 1. Standby wake-word check (fast short clip -> "Quote" / "Code")
-      if (!callAwakeRef.current) {
-        try {
-          const form = new FormData();
-          form.append("file", wavBlob, "wake.wav");
-          form.append("lang", langRef.current);
-          const res = await fetch("/api/stt/session", {
-            method: "POST",
-            body: form,
-          });
-          if (!res.ok) return;
-          const data = (await res.json()) as { transcript?: string };
-          const text = (data.transcript ?? "").trim();
-          if (!text || !WAKE_WORD_RE.test(text)) return;
-
-          playActivationChime();
-          callAwakeRef.current = true;
-          setCallPhase("active");
-          rollingContextRef.current = "";
-
-          // Check if spoken items followed the wake word in the same breath
-          const remainder = text
-            .replace(
-              /^.*?\b(?:hey\s+|ok\s+|boli\s+)?(?:quote|code|coat|kote|koat|kyote|start)\b[,.:!\s-]*/i,
-              ""
-            )
-            .trim();
-          if (!remainder) {
-            setPartialTranscript("Call active — speak items naturally...");
-            return;
-          }
-          await submitTranscript(remainder);
-          return;
-        } catch {
-          return;
-        }
-      }
-
-      // 2. Active Conversational Turn -> Single-shot Audio-to-Intent (~1.5s)
+      // Active Conversational Turn -> Single-shot Audio-to-Intent
       setPartialTranscript("Understanding speech...");
       const res = await submitAudioTurn(wavBlob, {
         recentContext: rollingContextRef.current,
@@ -202,13 +152,9 @@ export function MicButton({
       if (res.billRotated) {
         playDoneChime();
         rollingContextRef.current = "";
-        if (requireWakeRef.current) {
-          callAwakeRef.current = false;
-          setCallPhase("standby");
-        }
       }
     },
-    [setPartialTranscript, submitAudioTurn, submitTranscript]
+    [setPartialTranscript, submitAudioTurn]
   );
 
   const startCallMode = useCallback(async () => {
@@ -237,13 +183,9 @@ export function MicButton({
       callStreamRef.current = stream;
       callRunningRef.current = true;
 
-      const startAwake = !requireWakeRef.current;
-      callAwakeRef.current = startAwake;
-      setCallPhase(startAwake ? "active" : "standby");
+      setCallPhase("active");
       setMicState("listening");
-      if (startAwake) {
-        playActivationChime();
-      }
+      playActivationChime();
 
       // Setup Web Audio AnalyserNode for instant local End-of-Speech VAD
       let analyser: AnalyserNode | null = null;
@@ -560,8 +502,6 @@ export function MicButton({
   };
 
   const isCallActive = micMode === "call" && callPhase === "active";
-  const isCallStandby = micMode === "call" && callPhase === "standby";
-
   return (
     <div className="flex flex-col items-center gap-2.5 pt-1">
       {/* Main Voice Button */}
@@ -573,9 +513,7 @@ export function MicButton({
                 ? "bg-emerald-500"
                 : isCallActive
                   ? "bg-emerald-400"
-                  : isCallStandby
-                    ? "bg-sky-400"
-                    : "bg-red-400"
+                  : "bg-red-400"
             }`}
           />
         )}
@@ -591,18 +529,16 @@ export function MicButton({
               ? "bg-emerald-500 text-white ring-4 ring-emerald-200 scale-105"
               : isCallActive
                 ? "bg-emerald-600 text-white ring-4 ring-emerald-300 shadow-emerald-500/30"
-                : isCallStandby
-                  ? "bg-sky-600 text-white ring-4 ring-sky-200 shadow-sky-500/20"
-                  : micState === "listening"
-                    ? "bg-red-600 text-white ring-4 ring-red-300 shadow-red-500/30 animate-pulse"
-                    : micState === "processing"
-                      ? "bg-amber-500 text-white"
-                      : "bg-orange-600 text-white hover:bg-orange-700 shadow-orange-500/20"
+                : micState === "listening"
+                  ? "bg-red-600 text-white ring-4 ring-red-300 shadow-red-500/30 animate-pulse"
+                  : micState === "processing"
+                    ? "bg-amber-500 text-white"
+                    : "bg-orange-600 text-white hover:bg-orange-700 shadow-orange-500/20"
           }`}
           aria-label={dict.counter.holdToTalk}
         >
           {micMode === "call" ? (
-            isCallActive || isCallStandby ? (
+            isCallActive ? (
               <PhoneOff className="h-9 w-9" />
             ) : (
               <PhoneCall className="h-9 w-9" />
@@ -628,11 +564,6 @@ export function MicButton({
               <span className="inline-block h-2 w-2 rounded-full bg-emerald-600" />
               Voice Call Active · Talk naturally, say &quot;Finish&quot; when done
             </span>
-          ) : isCallStandby ? (
-            <span className="text-sky-700 font-semibold flex items-center gap-1.5">
-              <span className="inline-block h-2 w-2 rounded-full bg-sky-500 animate-pulse" />
-              Standby · Say &quot;Quote&quot; or &quot;Code&quot; to start
-            </span>
           ) : micState === "listening" ? (
             <span className="text-red-600 font-semibold flex items-center gap-1.5">
               <span className="inline-block h-2 w-2 rounded-full bg-red-600 animate-ping" />
@@ -645,7 +576,7 @@ export function MicButton({
           ) : (
             <span className="text-stone-600">
               {micMode === "call"
-                ? "Tap to start Live Voice Call (~2s responses)"
+                ? "Tap to start Live Voice Call"
                 : micMode === "tap"
                   ? "Tap to speak, tap again when done"
                   : "Hold while speaking, release when done"}
@@ -653,7 +584,7 @@ export function MicButton({
           )}
         </span>
 
-        {/* Controls: Dropdown & Wake Toggle */}
+        {/* Controls: Voice Mode Dropdown */}
         <div className="flex flex-wrap items-center justify-center gap-2 pt-0.5">
           <select
             aria-label="Voice input mode"
@@ -662,23 +593,11 @@ export function MicButton({
             onChange={(e) => handleModeChange(e.target.value as MicMode)}
             className="min-h-[34px] rounded-xl border border-stone-200 bg-white px-2.5 text-xs font-semibold text-stone-800 shadow-2xs focus:border-orange-500 focus:outline-none"
           >
-            <option value="call">Voice Call (Live Auto · ~2s)</option>
+            <option value="call">Voice Call (Live Auto)</option>
             <option value="tap">Tap to Speak</option>
             <option value="hold">Hold to Talk</option>
           </select>
         </div>
-
-        {micMode === "call" && (
-          <label className="flex items-center gap-1.5 text-[11px] text-stone-500 cursor-pointer pt-0.5">
-            <input
-              type="checkbox"
-              checked={requireWakeWord}
-              onChange={(e) => setRequireWakeWord(e.target.checked)}
-              className="h-3.5 w-3.5 rounded border-stone-300 text-orange-600 focus:ring-orange-500"
-            />
-            <span>Require &quot;Quote&quot; / &quot;Code&quot; wake word standby</span>
-          </label>
-        )}
       </div>
     </div>
   );

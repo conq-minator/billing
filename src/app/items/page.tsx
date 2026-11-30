@@ -81,11 +81,15 @@ export default function ItemsPage() {
 
   const handleDelete = async (id: string, name: string) => {
     if (!confirm(`Are you sure you want to delete "${name}" from inventory?`)) return;
-    await fetch("/api/items", {
+    const res = await fetch("/api/items", {
       method: "DELETE",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id }),
     });
+    if (!res.ok) {
+      alert(`Could not delete "${name}". Please try again.`);
+      return;
+    }
     if (editingItem?.id === id) setEditingItem(null);
     load();
   };
